@@ -27,7 +27,14 @@ from .mesh import (
     ProxyReassembler,
     split_proxy_pdu,
 )
-from .protocol import LightState, decode_report, encode_status_request
+from .protocol import (
+    BatteryReport,
+    LightState,
+    decode_battery_report,
+    decode_report,
+    encode_battery_request,
+    encode_status_request,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -79,6 +86,7 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
         network: MeshNetwork,
         node_names: dict[int, str],
         initial_sequence: int,
+        battery_nodes: set[int],
     ) -> None:
         super().__init__(
             hass,
@@ -88,6 +96,8 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
             update_interval=POLL_INTERVAL,
         )
         self.data = {address: LightState() for address in node_names}
+        self.battery_reports: dict[int, BatteryReport] = {}
+        self._battery_nodes = battery_nodes
         self._network = network
         self._node_names = node_names
         store_key = f"{DOMAIN}.{network.network_id.hex()}.{network.source_address:04x}"
@@ -140,6 +150,10 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
         for node_address in self._node_names:
             try:
                 is_answered = await self._async_request_report(node_address)
+                if node_address in self._battery_nodes:
+                    await self._async_write_messages(
+                        node_address, [encode_battery_request()]
+                    )
             except (BleakError, TimeoutError) as err:
                 raise UpdateFailed(f"Bluetooth connection lost: {err}") from err
             self._count_unanswered_poll(node_address, is_answered)
@@ -225,11 +239,20 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
         message = self._network.decrypt_access(pdu)
         if message is None or message.source not in self._node_names:
             return
+        if battery_report := decode_battery_report(message.payload):
+            self._set_battery_report(message.source, battery_report)
+            return
         state = decode_report(message.payload, self.data[message.source])
         if state is None:
             return
         self._set_state(message.source, state)
         self._report_received[message.source].set()
+
+    @callback
+    def _set_battery_report(self, node_address: int, report: BatteryReport) -> None:
+        if self.battery_reports.get(node_address) != report:
+            self.battery_reports[node_address] = report
+            self.async_update_listeners()
 
     @callback
     def _set_state(self, node_address: int, state: LightState) -> None:

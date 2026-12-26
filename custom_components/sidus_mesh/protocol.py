@@ -16,6 +16,7 @@ SETTER = 0x80
 COMMAND_HSI = 0x01
 COMMAND_CCT = 0x02
 COMMAND_EFFECT = 0x07
+COMMAND_BATTERY = 0x0A
 COMMAND_POWER = 0x0C
 COMMAND_STATUS = 0x0E
 COMMAND_BRIGHTNESS = 0x0F
@@ -90,6 +91,15 @@ class LightState:
     effect: str | None = None
 
 
+@dataclass(frozen=True)
+class BatteryReport:
+    """Battery state of a light."""
+
+    percentage: int
+    runtime_minutes: int
+    has_external_power: bool
+
+
 def _encode(command: int, fields: int = 0) -> bytes:
     payload = bytearray((command << 72 | fields).to_bytes(PAYLOAD_LENGTH, "little"))
     payload[0] = sum(payload[1:]) & 0xFF
@@ -144,6 +154,11 @@ def encode_status_request() -> bytes:
     return _encode(COMMAND_STATUS)
 
 
+def encode_battery_request() -> bytes:
+    """Ask the light for its battery state."""
+    return _encode(COMMAND_BATTERY)
+
+
 def encode_effect(name: str, intensity: int) -> list[bytes]:
     """Start an effect; some effects need two messages."""
     effect = EFFECTS[name]
@@ -171,12 +186,35 @@ def encode_effect_stop(name: str) -> bytes:
     return _encode(SETTER | effect.command, effect.effect_id << 64 | effect.parameters)
 
 
-def decode_report(message: bytes, previous: LightState) -> LightState | None:
-    """Merge a status report into the previous state; None if it is no report."""
+def _extract_payload(message: bytes) -> bytes | None:
     if len(message) != PAYLOAD_LENGTH + 1 or message[0] != SIDUS_OPCODE:
         return None
     payload = message[1:]
-    if payload[0] != sum(payload[1:]) & 0xFF or payload[9] & SETTER:
+    if payload[0] != sum(payload[1:]) & 0xFF:
+        return None
+    return payload
+
+
+def decode_battery_report(message: bytes) -> BatteryReport | None:
+    """Return the battery state; None if the message is no battery report."""
+    payload = _extract_payload(message)
+    if payload is None or payload[9] & 0x7F != COMMAND_BATTERY:
+        return None
+    value = int.from_bytes(payload, "little")
+    percentage = value >> 33 & 0x7F
+    if percentage > 100:
+        return None
+    return BatteryReport(
+        percentage=percentage,
+        runtime_minutes=value >> 24 & 0x1FF,
+        has_external_power=bool(value >> 56 & 0xFFFF),
+    )
+
+
+def decode_report(message: bytes, previous: LightState) -> LightState | None:
+    """Merge a status report into the previous state; None if it is no report."""
+    payload = _extract_payload(message)
+    if payload is None or payload[9] & SETTER:
         return None
 
     command = payload[9]

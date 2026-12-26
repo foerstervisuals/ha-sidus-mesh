@@ -16,6 +16,7 @@ import voluptuous as vol
 
 from .const import (
     CONF_APP_KEY,
+    CONF_BATTERY,
     CONF_COLOR,
     CONF_EFFECTS,
     CONF_INITIAL_SEQUENCE,
@@ -66,6 +67,7 @@ LIGHT_SCHEMA = vol.All(
         vol.Optional(CONF_MIN_KELVIN, default=2000): KELVIN,
         vol.Optional(CONF_MAX_KELVIN, default=10000): KELVIN,
         vol.Optional(CONF_COLOR, default=True): cv.boolean,
+        vol.Optional(CONF_BATTERY, default=True): cv.boolean,
         vol.Optional(CONF_EFFECTS, default=list(EFFECTS)): vol.All(
             cv.ensure_list, [vol.In(EFFECTS)]
         ),
@@ -112,6 +114,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         network,
         {light[CONF_NODE_ADDRESS]: light[CONF_NAME] for light in lights},
         mesh_config[CONF_INITIAL_SEQUENCE],
+        {light[CONF_NODE_ADDRESS] for light in lights if light[CONF_BATTERY]},
     )
     await hub.async_load()
     hass.data[DOMAIN] = hub
@@ -120,14 +123,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         await hub.async_disconnect()
 
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, disconnect)
-    hass.async_create_task(
-        async_load_platform(
-            hass,
-            Platform.LIGHT,
-            DOMAIN,
-            {"network_id": network.network_id.hex(), "lights": lights},
-            config,
+    discovery_info = {"network_id": network.network_id.hex(), "lights": lights}
+    for platform in (Platform.LIGHT, Platform.SENSOR, Platform.BINARY_SENSOR):
+        hass.async_create_task(
+            async_load_platform(hass, platform, DOMAIN, discovery_info, config)
         )
-    )
     hass.async_create_background_task(hub.async_refresh(), f"{DOMAIN} first refresh")
     return True

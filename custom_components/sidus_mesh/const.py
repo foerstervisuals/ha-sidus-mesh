@@ -5,6 +5,7 @@ from datetime import timedelta
 DOMAIN = "sidus_mesh"
 
 CONF_APP_KEY = "app_key"
+CONF_BATTERY = "battery"
 CONF_COLOR = "color"
 CONF_EFFECTS = "effects"
 CONF_INITIAL_SEQUENCE = "initial_sequence"

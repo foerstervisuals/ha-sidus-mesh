@@ -3,7 +3,7 @@
 Eigene Home-Assistant-Integration für Aputure- und amaran-Lampen im Sidus-Bluetooth-Mesh.
 Die Einrichtung läuft vollständig über `configuration.yaml`.
 
-**Stand: ungetestet.** Weder die automatischen Tests noch ein Test mit einer echten Lampe sind gelaufen.
+**Stand:** Die Lampensteuerung läuft mit der INFINIBAR PB12. Die Akku-Entitäten (ab 0.2.0) sind noch nicht an einer echten Lampe geprüft, automatische Tests gibt es nicht.
 
 ## Einrichten
 
@@ -29,6 +29,7 @@ Die Einrichtung läuft vollständig über `configuration.yaml`.
 | `lights[].node_address` | Pflicht | Adresse der Lampe im Mesh |
 | `lights[].min_kelvin`, `max_kelvin` | `2000`, `10000` | Farbtemperaturbereich |
 | `lights[].color` | `true` | Lampe kann Farbe |
+| `lights[].battery` | `true` | Entitäten für Akkustand, Restlaufzeit und Netzteil anlegen |
 | `lights[].effects` | alle für die PB12 | Liste der angebotenen Effekte |
 
 Nicht enthalten: einzelne Pixel, eigene Effekte, Koppeln neuer Lampen.
