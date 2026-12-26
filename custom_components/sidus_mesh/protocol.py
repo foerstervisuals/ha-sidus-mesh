@@ -186,6 +186,17 @@ def encode_effect_stop(name: str) -> bytes:
     return _encode(SETTER | effect.command, effect.effect_id << 64 | effect.parameters)
 
 
+def encode_look(state: LightState, intensity: int) -> list[bytes]:
+    """Return the messages that apply the effect, color or white of a state."""
+    if state.effect:
+        return encode_effect(state.effect, intensity)
+    if state.hue is not None and state.saturation is not None:
+        return [encode_hue_saturation(state.hue, state.saturation, intensity)]
+    if state.kelvin is not None:
+        return [encode_color_temperature(state.kelvin, intensity, state.green_magenta)]
+    return [encode_brightness(intensity)]
+
+
 def _extract_payload(message: bytes) -> bytes | None:
     if len(message) != PAYLOAD_LENGTH + 1 or message[0] != SIDUS_OPCODE:
         return None

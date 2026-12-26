@@ -31,13 +31,9 @@ from .const import (
 )
 from .hub import SidusMeshHub
 from .protocol import (
-    MAX_INTENSITY,
     LightState,
-    encode_brightness,
-    encode_color_temperature,
-    encode_effect,
     encode_effect_stop,
-    encode_hue_saturation,
+    encode_look,
     encode_power,
 )
 
@@ -82,6 +78,10 @@ class SidusLight(CoordinatorEntity[SidusMeshHub], LightEntity):
         return self.coordinator.data[self._node_address]
 
     @property
+    def _max_intensity(self) -> int:
+        return self.coordinator.max_intensity(self._node_address)
+
+    @property
     def available(self) -> bool:
         """Return whether commands can reach the mesh."""
         return self.coordinator.is_connected
@@ -96,7 +96,7 @@ class SidusLight(CoordinatorEntity[SidusMeshHub], LightEntity):
         """Return the brightness from 0 to 255."""
         if self._state.intensity is None:
             return None
-        return round(self._state.intensity * 255 / MAX_INTENSITY)
+        return min(255, round(self._state.intensity * 255 / self._max_intensity))
 
     @property
     def color_mode(self) -> ColorMode:
@@ -145,7 +145,7 @@ class SidusLight(CoordinatorEntity[SidusMeshHub], LightEntity):
         target = replace(self._state, is_on=True)
         if ATTR_BRIGHTNESS in attributes:
             # At least 1, because an intensity of 0 leaves the light dark but on.
-            intensity = round(attributes[ATTR_BRIGHTNESS] * MAX_INTENSITY / 255)
+            intensity = round(attributes[ATTR_BRIGHTNESS] * self._max_intensity / 255)
             target = replace(target, intensity=max(1, intensity))
         if ATTR_COLOR_TEMP_KELVIN in attributes:
             target = replace(
@@ -174,19 +174,14 @@ class SidusLight(CoordinatorEntity[SidusMeshHub], LightEntity):
             ATTR_EFFECT,
         }
         if is_look_requested and not target.intensity:
-            target = replace(target, intensity=MAX_INTENSITY)
+            target = replace(target, intensity=self._max_intensity)
+        if target.intensity is not None:
+            target = replace(
+                target, intensity=min(target.intensity, self._max_intensity)
+            )
         return target
 
     def _encode_look(self, target: LightState) -> list[bytes]:
         if replace(self._state, is_on=True) == target:
             return []
-        intensity = target.intensity or MAX_INTENSITY
-        if target.effect:
-            return encode_effect(target.effect, intensity)
-        if target.hue is not None and target.saturation is not None:
-            return [encode_hue_saturation(target.hue, target.saturation, intensity)]
-        if target.kelvin is not None:
-            return [
-                encode_color_temperature(target.kelvin, intensity, target.green_magenta)
-            ]
-        return [encode_brightness(intensity)]
+        return encode_look(target, target.intensity or self._max_intensity)

@@ -28,6 +28,7 @@ from .mesh import (
     split_proxy_pdu,
 )
 from .protocol import (
+    MAX_INTENSITY,
     BatteryReport,
     LightState,
     decode_battery_report,
@@ -97,6 +98,7 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
         )
         self.data = {address: LightState() for address in node_names}
         self.battery_reports: dict[int, BatteryReport] = {}
+        self.brightness_limits = dict.fromkeys(node_names, 100)
         self._battery_nodes = battery_nodes
         self._network = network
         self._node_names = node_names
@@ -119,6 +121,16 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
     def is_connected(self) -> bool:
         """Return whether a light currently relays our messages."""
         return self._client is not None and self._client.is_connected
+
+    def max_intensity(self, node_address: int) -> int:
+        """Return the intensity that counts as full brightness for a light."""
+        return MAX_INTENSITY * self.brightness_limits[node_address] // 100
+
+    @callback
+    def set_brightness_limit(self, node_address: int, percentage: int) -> None:
+        """Set the share of the full intensity a light may use."""
+        self.brightness_limits[node_address] = percentage
+        self.async_update_listeners()
 
     async def async_send(
         self, node_address: int, messages: Iterable[bytes], expected: LightState

@@ -124,7 +124,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, disconnect)
     discovery_info = {"network_id": network.network_id.hex(), "lights": lights}
-    for platform in (Platform.LIGHT, Platform.SENSOR, Platform.BINARY_SENSOR):
+    for platform in (
+        Platform.LIGHT,
+        Platform.NUMBER,
+        Platform.SENSOR,
+        Platform.BINARY_SENSOR,
+    ):
         hass.async_create_task(
             async_load_platform(hass, platform, DOMAIN, discovery_info, config)
         )

@@ -32,4 +32,9 @@ Die Einrichtung läuft vollständig über `configuration.yaml`.
 | `lights[].battery` | `true` | Entitäten für Akkustand, Restlaufzeit und Netzteil anlegen |
 | `lights[].effects` | alle für die PB12 | Liste der angebotenen Effekte |
 
+## Maximale Helligkeit
+
+Jede Lampe hat eine Entität „Maximale Helligkeit“ (10 bis 100 %). Bei 75 % entsprechen 100 % in Home Assistant 75 % der echten Leistung.
+Die Grenze gilt nur für Befehle aus Home Assistant, nicht für die App oder die Tasten an der Lampe.
+
 Nicht enthalten: einzelne Pixel, eigene Effekte, Koppeln neuer Lampen.
