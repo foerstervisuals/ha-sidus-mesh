@@ -1,0 +1,10 @@
+sidus_mesh:
+  net_key: !secret sidus_net_key
+  app_key: !secret sidus_app_key
+  # Nur einkommentieren, wenn die Bar Befehle ignoriert:
+  # source_address: 0x0001
+  lights:
+    - name: "INFINIBAR PB12"
+      node_address: 2
+      min_kelvin: 2000
+      max_kelvin: 10000

@@ -1,0 +1,5 @@
+sidus_mesh_export*.yaml
+secrets.yaml
+*.db
+__pycache__/
+.DS_Store

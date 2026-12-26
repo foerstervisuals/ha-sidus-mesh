@@ -1,0 +1,20 @@
+"""Constants for the Sidus Mesh integration."""
+
+from datetime import timedelta
+
+DOMAIN = "sidus_mesh"
+
+CONF_APP_KEY = "app_key"
+CONF_COLOR = "color"
+CONF_EFFECTS = "effects"
+CONF_INITIAL_SEQUENCE = "initial_sequence"
+CONF_MAX_KELVIN = "max_kelvin"
+CONF_MIN_KELVIN = "min_kelvin"
+CONF_NET_KEY = "net_key"
+CONF_NODE_ADDRESS = "node_address"
+CONF_SOURCE_ADDRESS = "source_address"
+
+APP_SOURCE_ADDRESS = 0x0001
+DEFAULT_SOURCE_ADDRESS = 0x7E10
+
+POLL_INTERVAL = timedelta(seconds=30)
