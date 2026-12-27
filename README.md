@@ -1,6 +1,8 @@
 # Sidus Mesh (YAML)
 
 Eigene Home-Assistant-Integration für Aputure- und amaran-Lampen im Sidus-Bluetooth-Mesh.
+
+Inoffizielles Projekt, nicht mit Aputure, amaran oder Sidus Link verbunden.
 Die Einrichtung läuft vollständig über `configuration.yaml`.
 
 **Stand:** Die Lampensteuerung läuft mit der INFINIBAR PB12. Die Akku-Entitäten (ab 0.2.0) sind noch nicht an einer echten Lampe geprüft, automatische Tests gibt es nicht.
