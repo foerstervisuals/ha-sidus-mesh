@@ -32,9 +32,11 @@ from .const import (
 from .hub import SidusMeshHub
 from .protocol import (
     LightState,
+    brightness_to_intensity,
     encode_effect_stop,
     encode_look,
     encode_power,
+    intensity_to_brightness,
 )
 
 PARALLEL_UPDATES = 0
@@ -96,7 +98,7 @@ class SidusLight(CoordinatorEntity[SidusMeshHub], LightEntity):
         """Return the brightness from 0 to 255."""
         if self._state.intensity is None:
             return None
-        return min(255, round(self._state.intensity * 255 / self._max_intensity))
+        return intensity_to_brightness(self._state.intensity, self._max_intensity)
 
     @property
     def color_mode(self) -> ColorMode:
@@ -144,9 +146,10 @@ class SidusLight(CoordinatorEntity[SidusMeshHub], LightEntity):
     def _target_state(self, attributes: dict[str, Any]) -> LightState:
         target = replace(self._state, is_on=True)
         if ATTR_BRIGHTNESS in attributes:
-            # At least 1, because an intensity of 0 leaves the light dark but on.
-            intensity = round(attributes[ATTR_BRIGHTNESS] * self._max_intensity / 255)
-            target = replace(target, intensity=max(1, intensity))
+            intensity = brightness_to_intensity(
+                attributes[ATTR_BRIGHTNESS], self._max_intensity
+            )
+            target = replace(target, intensity=intensity)
         if ATTR_COLOR_TEMP_KELVIN in attributes:
             target = replace(
                 target,

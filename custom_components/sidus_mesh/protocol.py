@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 SIDUS_OPCODE = 0x26
 PAYLOAD_LENGTH = 10
 MAX_INTENSITY = 1000
+MIN_INTENSITY = 4
 
 SETTER = 0x80
 COMMAND_HSI = 0x01
@@ -184,6 +185,26 @@ def encode_effect_stop(name: str) -> bytes:
     if effect.command == COMMAND_EFFECT:
         return _encode(SETTER | COMMAND_EFFECT, EFFECT_OFF_ID << 64)
     return _encode(SETTER | effect.command, effect.effect_id << 64 | effect.parameters)
+
+
+def limit_to_max_intensity(percentage: int) -> int:
+    """Return the highest intensity for a perceived brightness limit."""
+    # Eyes respond roughly to the square root of the light output.
+    return round(MAX_INTENSITY * (percentage / 100) ** 2)
+
+
+def brightness_to_intensity(brightness: int, max_intensity: int) -> int:
+    """Map 1-255 to the usable range without darkening its lower end."""
+    share = (brightness - 1) / 254
+    return round(MIN_INTENSITY + share * (max_intensity - MIN_INTENSITY))
+
+
+def intensity_to_brightness(intensity: int, max_intensity: int) -> int:
+    """Map an intensity back to 1-255; 0 stays 0."""
+    if intensity == 0:
+        return 0
+    share = (intensity - MIN_INTENSITY) / (max_intensity - MIN_INTENSITY)
+    return _clamp(round(1 + share * 254), 1, 255)
 
 
 def encode_look(state: LightState, intensity: int) -> list[bytes]:

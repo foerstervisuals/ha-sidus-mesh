@@ -28,13 +28,13 @@ from .mesh import (
     split_proxy_pdu,
 )
 from .protocol import (
-    MAX_INTENSITY,
     BatteryReport,
     LightState,
     decode_battery_report,
     decode_report,
     encode_battery_request,
     encode_status_request,
+    limit_to_max_intensity,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -124,7 +124,7 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
 
     def max_intensity(self, node_address: int) -> int:
         """Return the intensity that counts as full brightness for a light."""
-        return MAX_INTENSITY * self.brightness_limits[node_address] // 100
+        return limit_to_max_intensity(self.brightness_limits[node_address])
 
     @callback
     def set_brightness_limit(self, node_address: int, percentage: int) -> None:

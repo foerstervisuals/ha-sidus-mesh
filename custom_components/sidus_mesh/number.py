@@ -13,7 +13,11 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CONF_NODE_ADDRESS, DOMAIN
 from .hub import SidusMeshHub
-from .protocol import encode_look
+from .protocol import (
+    brightness_to_intensity,
+    encode_look,
+    intensity_to_brightness,
+)
 
 
 async def async_setup_platform(
@@ -33,7 +37,7 @@ async def async_setup_platform(
 
 
 class SidusBrightnessLimit(CoordinatorEntity[SidusMeshHub], RestoreNumber):
-    """Share of the full intensity that counts as 100 % in Home Assistant."""
+    """Perceived brightness that counts as 100 % in Home Assistant."""
 
     _attr_entity_category = EntityCategory.CONFIG
     _attr_icon = "mdi:brightness-percent"
@@ -78,9 +82,9 @@ class SidusBrightnessLimit(CoordinatorEntity[SidusMeshHub], RestoreNumber):
         state = self.coordinator.data[self._node_address]
         if not self.coordinator.is_connected or not state.is_on or not state.intensity:
             return
-        maximum = self.coordinator.max_intensity(self._node_address)
-        intensity = min(
-            maximum, max(1, round(state.intensity * maximum / previous_maximum))
+        intensity = brightness_to_intensity(
+            intensity_to_brightness(state.intensity, previous_maximum),
+            self.coordinator.max_intensity(self._node_address),
         )
         await self.coordinator.async_send(
             self._node_address,

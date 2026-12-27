@@ -34,7 +34,8 @@ Die Einrichtung läuft vollständig über `configuration.yaml`.
 
 ## Maximale Helligkeit
 
-Jede Lampe hat eine Entität „Maximale Helligkeit“ (10 bis 100 %). Bei 75 % entsprechen 100 % in Home Assistant 75 % der echten Leistung.
+Jede Lampe hat eine Entität „Maximale Helligkeit“ (10 bis 100 %). Der Wert richtet sich nach der empfundenen Helligkeit: Bei 50 % gibt die Lampe höchstens 25 % ihrer Leistung ab.
+Die niedrigste Helligkeit bleibt unverändert.
 Die Grenze gilt nur für Befehle aus Home Assistant, nicht für die App oder die Tasten an der Lampe.
 
 Nicht enthalten: einzelne Pixel, eigene Effekte, Koppeln neuer Lampen.
