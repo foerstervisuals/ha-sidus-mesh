@@ -38,4 +38,27 @@ Jede Lampe hat eine Entität „Maximale Helligkeit“ (10 bis 100 %). Der Wert 
 Die niedrigste Helligkeit bleibt unverändert.
 Die Grenze gilt nur für Befehle aus Home Assistant, nicht für die App oder die Tasten an der Lampe.
 
-Nicht enthalten: einzelne Pixel, eigene Effekte, Koppeln neuer Lampen.
+## Pixel-Effekte
+
+Die Effektliste enthält sieben Pixel-Effekte, zum Beispiel „Pixel: Rainbow“. Eigene Farben kommen pro Lampe in die YAML:
+
+```yaml
+pixel_effects:
+  - name: "Neon Lauflicht"
+    type: two_pixel_chase
+    colors: [[300, 100], [185, 100]]
+  - name: "Teal Orange"
+    type: color_fade
+    colors: [[180, 90], [28, 95]]
+```
+
+Jede Farbe besteht aus Farbton (0 bis 360) und Sättigung (0 bis 100).
+
+| `type` | Farben | `background` |
+|---|---|---|
+| `color_fade`, `color_cycle` | 2 | nein |
+| `one_pixel_chase` | 1 | optional, sonst schwarz |
+| `two_pixel_chase` | 2 | optional, sonst schwarz |
+| `three_pixel_chase` | 3 | optional, sonst schwarz |
+
+Nicht enthalten: frei setzbare einzelne Pixel, Tempo und Richtung der Pixel-Effekte, Koppeln neuer Lampen.

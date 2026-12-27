@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from homeassistant.const import (
+    CONF_TYPE,
     CONF_LIGHTS,
     CONF_NAME,
     EVENT_HOMEASSISTANT_STOP,
@@ -16,20 +17,29 @@ import voluptuous as vol
 
 from .const import (
     CONF_APP_KEY,
+    CONF_BACKGROUND,
     CONF_BATTERY,
     CONF_COLOR,
+    CONF_COLORS,
     CONF_EFFECTS,
     CONF_INITIAL_SEQUENCE,
     CONF_MAX_KELVIN,
     CONF_MIN_KELVIN,
     CONF_NET_KEY,
     CONF_NODE_ADDRESS,
+    CONF_PIXEL_EFFECTS,
     CONF_SOURCE_ADDRESS,
     DEFAULT_SOURCE_ADDRESS,
     DOMAIN,
 )
 from .hub import MAX_SEQUENCE, SidusMeshHub
 from .mesh import MeshNetwork
+from .pixel import (
+    PIXEL_EFFECT_TYPES,
+    PIXEL_EFFECTS,
+    PixelEffect,
+    create_pixel_effect,
+)
 from .protocol import EFFECTS
 
 UNICAST_ADDRESS = vol.All(vol.Coerce(int), vol.Range(min=0x0001, max=0x7FFF))
@@ -60,6 +70,45 @@ def _check_addresses(config: ConfigType) -> ConfigType:
     return config
 
 
+def _check_pixel_effect(config: ConfigType) -> ConfigType:
+    effect_type = PIXEL_EFFECT_TYPES[config[CONF_TYPE]]
+    if len(config[CONF_COLORS]) != effect_type.color_count:
+        raise vol.Invalid(f"{config[CONF_TYPE]} needs {effect_type.color_count} colors")
+    if CONF_BACKGROUND in config and not effect_type.has_background:
+        raise vol.Invalid(f"{config[CONF_TYPE]} has no background")
+    if config[CONF_NAME] in BUILT_IN_EFFECTS:
+        raise vol.Invalid(f"{config[CONF_NAME]} is the name of a built-in effect")
+    return config
+
+
+def _create_pixel_effects(light: ConfigType) -> dict[str, PixelEffect]:
+    return PIXEL_EFFECTS | {
+        effect[CONF_NAME]: create_pixel_effect(
+            effect[CONF_TYPE], effect[CONF_COLORS], effect.get(CONF_BACKGROUND)
+        )
+        for effect in light[CONF_PIXEL_EFFECTS]
+    }
+
+
+BUILT_IN_EFFECTS = [*EFFECTS, *PIXEL_EFFECTS]
+
+HUE_SATURATION = vol.ExactSequence(
+    (
+        vol.All(vol.Coerce(float), vol.Range(min=0, max=360)),
+        vol.All(vol.Coerce(float), vol.Range(min=0, max=100)),
+    )
+)
+
+PIXEL_EFFECT_SCHEMA = vol.All(
+    {
+        vol.Required(CONF_NAME): cv.string,
+        vol.Required(CONF_TYPE): vol.In(PIXEL_EFFECT_TYPES),
+        vol.Required(CONF_COLORS): [HUE_SATURATION],
+        vol.Optional(CONF_BACKGROUND): HUE_SATURATION,
+    },
+    _check_pixel_effect,
+)
+
 LIGHT_SCHEMA = vol.All(
     {
         vol.Required(CONF_NAME): cv.string,
@@ -68,8 +117,11 @@ LIGHT_SCHEMA = vol.All(
         vol.Optional(CONF_MAX_KELVIN, default=10000): KELVIN,
         vol.Optional(CONF_COLOR, default=True): cv.boolean,
         vol.Optional(CONF_BATTERY, default=True): cv.boolean,
-        vol.Optional(CONF_EFFECTS, default=list(EFFECTS)): vol.All(
-            cv.ensure_list, [vol.In(EFFECTS)]
+        vol.Optional(CONF_EFFECTS, default=BUILT_IN_EFFECTS): vol.All(
+            cv.ensure_list, [vol.In(BUILT_IN_EFFECTS)]
+        ),
+        vol.Optional(CONF_PIXEL_EFFECTS, default=[]): vol.All(
+            cv.ensure_list, [PIXEL_EFFECT_SCHEMA]
         ),
     },
     _check_light,
@@ -115,6 +167,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         {light[CONF_NODE_ADDRESS]: light[CONF_NAME] for light in lights},
         mesh_config[CONF_INITIAL_SEQUENCE],
         {light[CONF_NODE_ADDRESS] for light in lights if light[CONF_BATTERY]},
+        {light[CONF_NODE_ADDRESS]: _create_pixel_effects(light) for light in lights},
     )
     await hub.async_load()
     hass.data[DOMAIN] = hub

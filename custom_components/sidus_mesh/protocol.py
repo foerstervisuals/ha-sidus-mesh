@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from .pixel import COMMAND_PIXEL_EFFECT, PixelEffect
+
 SIDUS_OPCODE = 0x26
 PAYLOAD_LENGTH = 10
 MAX_INTENSITY = 1000
@@ -96,8 +98,8 @@ class LightState:
 class BatteryReport:
     """Battery state of a light."""
 
-    percentage: int
-    runtime_minutes: int
+    percentage: int | None
+    runtime_minutes: int | None
     has_external_power: bool
 
 
@@ -207,8 +209,34 @@ def intensity_to_brightness(intensity: int, max_intensity: int) -> int:
     return _clamp(round(1 + share * 254), 1, 255)
 
 
-def encode_look(state: LightState, intensity: int) -> list[bytes]:
+def encode_change(
+    current: LightState,
+    target: LightState,
+    intensity: int,
+    pixel_effects: dict[str, PixelEffect],
+) -> list[bytes]:
+    """Return the messages that turn the look of one state into another."""
+    if replace(current, is_on=True) == target:
+        return []
+    is_only_dimmed = replace(current, is_on=True, intensity=target.intensity) == target
+    if is_only_dimmed and target.effect in pixel_effects:
+        # Sending the whole effect again would restart its motion.
+        return [encode_brightness(intensity)]
+    return encode_look(target, intensity, pixel_effects)
+
+
+def encode_look(
+    state: LightState, intensity: int, pixel_effects: dict[str, PixelEffect]
+) -> list[bytes]:
     """Return the messages that apply the effect, color or white of a state."""
+    if state.effect in pixel_effects:
+        return [
+            *(
+                _encode(SETTER | COMMAND_PIXEL_EFFECT, fields)
+                for fields in pixel_effects[state.effect].messages
+            ),
+            encode_brightness(intensity),
+        ]
     if state.effect:
         return encode_effect(state.effect, intensity)
     if state.hue is not None and state.saturation is not None:
@@ -236,14 +264,21 @@ def decode_battery_report(message: bytes) -> BatteryReport | None:
     percentage = value >> 33 & 0x7F
     if percentage > 100:
         return None
+    has_external_power = bool(value >> 56 & 0xFFFF)
+    battery_voltage = value >> 40 & 0xFFFF
+    if battery_voltage == 0:
+        # On external power, the INFINIBAR PB12 reports zeros instead of its charge.
+        return BatteryReport(None, None, has_external_power)
     return BatteryReport(
         percentage=percentage,
         runtime_minutes=value >> 24 & 0x1FF,
-        has_external_power=bool(value >> 56 & 0xFFFF),
+        has_external_power=has_external_power,
     )
 
 
-def decode_report(message: bytes, previous: LightState) -> LightState | None:
+def decode_report(
+    message: bytes, previous: LightState, pixel_effects: dict[str, PixelEffect]
+) -> LightState | None:
     """Merge a status report into the previous state; None if it is no report."""
     payload = _extract_payload(message)
     if payload is None or payload[9] & SETTER:
@@ -271,7 +306,24 @@ def decode_report(message: bytes, previous: LightState) -> LightState | None:
         )
     if command in (COMMAND_EFFECT, COMMAND_EFFECT_2):
         return _decode_effect_report(command, value, previous)
+    if command == COMMAND_PIXEL_EFFECT:
+        return _decode_pixel_report(value, previous, pixel_effects)
     return None
+
+
+def _decode_pixel_report(
+    value: int, previous: LightState, pixel_effects: dict[str, PixelEffect]
+) -> LightState:
+    effect_id = value >> 64 & 0xFF
+    matches = [
+        name for name, effect in pixel_effects.items() if effect.effect_id == effect_id
+    ]
+    # The report names only the type, which several effects can share.
+    if previous.effect in matches:
+        name = previous.effect
+    else:
+        name = matches[0] if matches else None
+    return replace(previous, is_on=bool(value >> 8 & 1), effect=name)
 
 
 def _decode_effect_report(command: int, value: int, previous: LightState) -> LightState:

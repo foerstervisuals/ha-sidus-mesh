@@ -15,7 +15,7 @@ from .const import CONF_NODE_ADDRESS, DOMAIN
 from .hub import SidusMeshHub
 from .protocol import (
     brightness_to_intensity,
-    encode_look,
+    encode_change,
     intensity_to_brightness,
 )
 
@@ -88,6 +88,11 @@ class SidusBrightnessLimit(CoordinatorEntity[SidusMeshHub], RestoreNumber):
         )
         await self.coordinator.async_send(
             self._node_address,
-            encode_look(state, intensity),
+            encode_change(
+                state,
+                replace(state, intensity=intensity),
+                intensity,
+                self.coordinator.pixel_effects[self._node_address],
+            ),
             replace(state, intensity=intensity),
         )

@@ -27,19 +27,22 @@ from .const import (
     CONF_MAX_KELVIN,
     CONF_MIN_KELVIN,
     CONF_NODE_ADDRESS,
+    CONF_PIXEL_EFFECTS,
     DOMAIN,
 )
 from .hub import SidusMeshHub
+from .pixel import PixelEffect
 from .protocol import (
     LightState,
     brightness_to_intensity,
     encode_effect_stop,
-    encode_look,
+    encode_change,
     encode_power,
     intensity_to_brightness,
 )
 
 PARALLEL_UPDATES = 0
+DEFAULT_KELVIN = 5600
 
 
 async def async_setup_platform(
@@ -71,13 +74,21 @@ class SidusLight(CoordinatorEntity[SidusMeshHub], LightEntity):
         self._attr_supported_color_modes = {ColorMode.COLOR_TEMP}
         if config[CONF_COLOR]:
             self._attr_supported_color_modes.add(ColorMode.HS)
-        if config[CONF_EFFECTS]:
+        if config[CONF_EFFECTS] or config[CONF_PIXEL_EFFECTS]:
             self._attr_supported_features = LightEntityFeature.EFFECT
-            self._attr_effect_list = [EFFECT_OFF, *config[CONF_EFFECTS]]
+            self._attr_effect_list = [
+                EFFECT_OFF,
+                *config[CONF_EFFECTS],
+                *(effect[CONF_NAME] for effect in config[CONF_PIXEL_EFFECTS]),
+            ]
 
     @property
     def _state(self) -> LightState:
         return self.coordinator.data[self._node_address]
+
+    @property
+    def _pixel_effects(self) -> dict[str, PixelEffect]:
+        return self.coordinator.pixel_effects[self._node_address]
 
     @property
     def _max_intensity(self) -> int:
@@ -130,7 +141,12 @@ class SidusLight(CoordinatorEntity[SidusMeshHub], LightEntity):
         """Switch the light on and apply the requested values."""
         target = self._target_state(kwargs)
         messages = [] if self._state.is_on else [encode_power(True)]
-        if self._state.effect and target.effect is None and self._state.is_on:
+        is_effect_ending = self._state.effect and target.effect is None
+        if is_effect_ending and self._state.effect in self._pixel_effects:
+            # White or a color ends a pixel effect, so one of them must be sent.
+            if target.kelvin is None and target.hue is None:
+                target = replace(target, kelvin=DEFAULT_KELVIN)
+        elif is_effect_ending and self._state.is_on:
             messages.append(encode_effect_stop(self._state.effect))
         messages.extend(self._encode_look(target))
         await self.coordinator.async_send(self._node_address, messages, target)
@@ -185,6 +201,9 @@ class SidusLight(CoordinatorEntity[SidusMeshHub], LightEntity):
         return target
 
     def _encode_look(self, target: LightState) -> list[bytes]:
-        if replace(self._state, is_on=True) == target:
-            return []
-        return encode_look(target, target.intensity or self._max_intensity)
+        return encode_change(
+            self._state,
+            target,
+            target.intensity or self._max_intensity,
+            self._pixel_effects,
+        )

@@ -27,6 +27,7 @@ from .mesh import (
     ProxyReassembler,
     split_proxy_pdu,
 )
+from .pixel import PixelEffect
 from .protocol import (
     BatteryReport,
     LightState,
@@ -40,7 +41,8 @@ from .protocol import (
 _LOGGER = logging.getLogger(__name__)
 
 BEACON_TIMEOUT = 2.0
-MESSAGE_GAP = 0.15
+# Lights process one message every 200 ms.
+MESSAGE_GAP = 0.2
 REPORT_TIMEOUT = 2.5
 VERIFY_DELAY = 1.5
 INTENSITY_TOLERANCE = 20
@@ -88,6 +90,7 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
         node_names: dict[int, str],
         initial_sequence: int,
         battery_nodes: set[int],
+        pixel_effects: dict[int, dict[str, PixelEffect]],
     ) -> None:
         super().__init__(
             hass,
@@ -99,6 +102,7 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
         self.data = {address: LightState() for address in node_names}
         self.battery_reports: dict[int, BatteryReport] = {}
         self.brightness_limits = dict.fromkeys(node_names, 100)
+        self.pixel_effects = pixel_effects
         self._battery_nodes = battery_nodes
         self._network = network
         self._node_names = node_names
@@ -254,7 +258,11 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
         if battery_report := decode_battery_report(message.payload):
             self._set_battery_report(message.source, battery_report)
             return
-        state = decode_report(message.payload, self.data[message.source])
+        state = decode_report(
+            message.payload,
+            self.data[message.source],
+            self.pixel_effects[message.source],
+        )
         if state is None:
             return
         self._set_state(message.source, state)
