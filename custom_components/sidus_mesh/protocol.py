@@ -233,7 +233,7 @@ def encode_look(
         return [
             *(
                 _encode(SETTER | COMMAND_PIXEL_EFFECT, fields)
-                for fields in pixel_effects[state.effect].messages
+                for fields in pixel_effects[state.effect].encode(intensity)
             ),
             encode_brightness(intensity),
         ]

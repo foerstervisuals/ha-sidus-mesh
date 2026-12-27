@@ -18,11 +18,15 @@ import voluptuous as vol
 from .const import (
     CONF_APP_KEY,
     CONF_BACKGROUND,
+    CONF_BACKGROUND_BRIGHTNESS,
     CONF_BATTERY,
     CONF_COLOR,
     CONF_COLORS,
+    CONF_DIRECTION,
+    CONF_DURATION,
     CONF_EFFECTS,
     CONF_INITIAL_SEQUENCE,
+    CONF_LENGTH,
     CONF_MAX_KELVIN,
     CONF_MIN_KELVIN,
     CONF_NET_KEY,
@@ -30,17 +34,23 @@ from .const import (
     CONF_PIXEL_EFFECTS,
     CONF_SOURCE_ADDRESS,
     CONF_SPEED,
+    CONF_TRANSITION,
     DEFAULT_SOURCE_ADDRESS,
     DOMAIN,
 )
 from .hub import MAX_SEQUENCE, SidusMeshHub
 from .mesh import MeshNetwork
 from .pixel import (
+    DEFAULT_DURATION,
+    DIRECTIONS,
+    LENGTHS,
     MAX_SPEED,
     PIXEL_EFFECT_TYPES,
     PIXEL_EFFECTS,
+    TRANSITIONS,
     PixelEffect,
     create_pixel_effect,
+    is_double_chase,
 )
 from .protocol import EFFECTS
 
@@ -74,12 +84,28 @@ def _check_addresses(config: ConfigType) -> ConfigType:
 
 def _check_pixel_effect(config: ConfigType) -> ConfigType:
     effect_type = PIXEL_EFFECT_TYPES[config[CONF_TYPE]]
-    if len(config[CONF_COLORS]) != effect_type.color_count:
-        raise vol.Invalid(f"{config[CONF_TYPE]} needs {effect_type.color_count} colors")
-    if CONF_BACKGROUND in config and not effect_type.has_background:
+    color_count = len(config[CONF_COLORS])
+    if color_count not in effect_type.color_counts:
+        color_counts = " or ".join(map(str, effect_type.color_counts))
+        raise vol.Invalid(f"{config[CONF_TYPE]} needs {color_counts} colors")
+    if CONF_LENGTH in config and not effect_type.is_chase:
+        raise vol.Invalid(f"{config[CONF_TYPE]} has no length")
+    if config.get(CONF_LENGTH) == "long" and is_double_chase(
+        config[CONF_TYPE], color_count
+    ):
+        raise vol.Invalid(f"{config[CONF_TYPE]} with 2 colors cannot be long")
+    if CONF_BACKGROUND in config and not effect_type.is_chase:
         raise vol.Invalid(f"{config[CONF_TYPE]} has no background")
-    if CONF_SPEED in config and effect_type.speed_bit is None:
+    if config[CONF_DIRECTION] not in effect_type.directions:
+        raise vol.Invalid(
+            f"{config[CONF_TYPE]} only supports {', '.join(effect_type.directions)}"
+        )
+    if CONF_SPEED in config and not effect_type.has_speed:
         raise vol.Invalid(f"{config[CONF_TYPE]} has no adjustable speed")
+    if config[CONF_TYPE] != "color_cycle":
+        for option in (CONF_DURATION, CONF_TRANSITION):
+            if option in config:
+                raise vol.Invalid(f"{config[CONF_TYPE]} has no {option}")
     if config[CONF_NAME] in BUILT_IN_EFFECTS:
         raise vol.Invalid(f"{config[CONF_NAME]} is the name of a built-in effect")
     return config
@@ -91,7 +117,12 @@ def _create_pixel_effects(light: ConfigType) -> dict[str, PixelEffect]:
             effect[CONF_TYPE],
             effect[CONF_COLORS],
             effect.get(CONF_BACKGROUND),
+            effect[CONF_BACKGROUND_BRIGHTNESS],
             effect.get(CONF_SPEED),
+            effect[CONF_DIRECTION],
+            effect.get(CONF_LENGTH, "medium"),
+            effect.get(CONF_DURATION, DEFAULT_DURATION),
+            effect.get(CONF_TRANSITION, "step"),
         )
         for effect in light[CONF_PIXEL_EFFECTS]
     }
@@ -110,8 +141,17 @@ PIXEL_EFFECT_SCHEMA = vol.All(
     {
         vol.Required(CONF_NAME): cv.string,
         vol.Required(CONF_TYPE): vol.In(PIXEL_EFFECT_TYPES),
-        vol.Required(CONF_COLORS): [HUE_SATURATION],
+        vol.Optional(CONF_COLORS, default=[]): [HUE_SATURATION],
         vol.Optional(CONF_BACKGROUND): HUE_SATURATION,
+        vol.Optional(CONF_BACKGROUND_BRIGHTNESS, default=100): vol.All(
+            vol.Coerce(float), vol.Range(min=0, max=100)
+        ),
+        vol.Optional(CONF_DIRECTION, default="right"): vol.In(DIRECTIONS),
+        vol.Optional(CONF_LENGTH): vol.In(LENGTHS),
+        vol.Optional(CONF_DURATION): vol.All(
+            vol.Coerce(float), vol.Range(min=0.1, max=10)
+        ),
+        vol.Optional(CONF_TRANSITION): vol.In(TRANSITIONS),
         vol.Optional(CONF_SPEED): vol.All(
             vol.Coerce(int), vol.Range(min=1, max=MAX_SPEED)
         ),

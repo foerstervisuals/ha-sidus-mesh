@@ -47,7 +47,10 @@ pixel_effects:
   - name: "Neon Lauflicht"
     type: two_pixel_chase
     colors: [[300, 100], [185, 100]]
-    speed: 200
+    background: [250, 100]
+    background_brightness: 10
+    speed: 300
+    direction: loop
   - name: "Teal Orange"
     type: color_fade
     colors: [[180, 90], [28, 95]]
@@ -57,12 +60,17 @@ Jede Farbe besteht aus Farbton (0 bis 360) und Sättigung (0 bis 100).
 
 | `type` | Farben | `background` |
 |---|---|---|
-| `color_fade`, `color_cycle` | 2 | nein |
-| `one_pixel_chase` | 1 | optional, sonst schwarz |
+| `color_fade`, `color_cycle` | 2 bis 4 | nein |
+| `one_pixel_chase` | 1, oder 2 für zwei Punkte (Double) | optional, sonst schwarz |
 | `two_pixel_chase` | 2 | optional, sonst schwarz |
 | `three_pixel_chase` | 3 | optional, sonst schwarz |
+| `rainbow` | keine | nein |
 
-Der Regler „Pixel-Tempo“ stellt das Tempo von Color fade, Rainbow und den Lauflichtern ein (1 bis 500 cm/s, Standard 50).
-Mit `speed` bekommt ein eigener Effekt ein festes Tempo. Color cycle und Fire haben kein einstellbares Tempo.
+`direction` ist `left` oder `right`, bei den Lauflichtern auch `loop`.
+`length` gilt nur für Lauflichter: `short`, `medium` (Standard) oder `long`. Mit zwei Punkten geht `long` nicht.
+`duration` (0,1 bis 10 Sekunden, Standard 2) und `transition` (`step` oder `smooth`, Standard `step`) gelten nur für `color_cycle`.
 
-Nicht enthalten: frei setzbare einzelne Pixel, Richtung der Pixel-Effekte, Koppeln neuer Lampen.
+Der Regler „Pixel-Tempo“ stellt das Tempo von Color fade, Rainbow und den Lauflichtern ein (1 bis 640 cm/s, Standard 100).
+Mit `speed` bekommt ein eigener Effekt ein festes Tempo. Color cycle nutzt stattdessen `duration`, Fire hat kein einstellbares Tempo.
+
+Nicht enthalten: frei setzbare einzelne Pixel, Koppeln neuer Lampen.
