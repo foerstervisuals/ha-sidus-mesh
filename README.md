@@ -110,8 +110,8 @@ sidus_mesh:
 
 | Kanal | Funktion |
 |---|---|
-| 1 | Dimmer, 0 schaltet aus |
-| 2 bis 4 | Rot, Grün, Blau |
+| 1 | Dimmer, nur 0 schaltet aus |
+| 2 bis 4 | Rot, Grün, Blau; Schwarz dimmt auf das Minimum, statt auszuschalten |
 | 5 | Weiß: 0 aus, 1 bis 255 von 2000 bis 10000 K |
 | 6 | Effekt: 0 aus, danach je 5 Werte pro Effekt |
 | 7 | Pixel-Tempo: 0 unverändert, 1 bis 255 von 1 bis 640 cm/s |

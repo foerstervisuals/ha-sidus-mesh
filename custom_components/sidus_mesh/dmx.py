@@ -34,7 +34,7 @@ from homeassistant.util.color import color_RGB_to_hs
 
 from .artnet import ARTNET_PORT, build_poll_reply, is_poll, parse_dmx
 from .const import DOMAIN
-from .pixel import MAX_SPEED
+from .pixel import MAX_SPEED, HueSaturation
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,6 +58,11 @@ class DmxLook:
         """Return the brightness; 0 means off."""
         return dict(self.attributes).get(ATTR_BRIGHTNESS, 0)
 
+    @property
+    def color(self) -> HueSaturation | None:
+        """Return hue and saturation; None without a color."""
+        return dict(self.attributes).get(ATTR_HS_COLOR)
+
 
 def effect_values(effects: list[str]) -> dict[str, int]:
     """Return the middle of the channel range that selects each effect."""
@@ -67,11 +72,19 @@ def effect_values(effects: list[str]) -> dict[str, int]:
     }
 
 
-def read_look(channels: bytes, effects: list[str]) -> DmxLook:
-    """Translate the eight channels; strobe wins over effect, white and color."""
+def read_look(
+    channels: bytes, effects: list[str], last_color: HueSaturation = (0, 0)
+) -> DmxLook:
+    """Translate the eight channels; strobe wins over effect, white and color.
+
+    Only the dimmer switches off, because the light restarts its display every
+    time. Black therefore becomes the last color at the lowest brightness.
+    """
     dimmer, red, green, blue, white, effect, speed, strobe = channels
     pixel_speed = round(1 + (speed - 1) / 254 * (MAX_SPEED - 1)) if speed else None
     effect_index = (effect - 1) // EFFECT_STEP
+    if not dimmer:
+        return DmxLook(speed=pixel_speed)
 
     look: dict[str, Any] = {ATTR_BRIGHTNESS: dimmer}
     if strobe >= STROBE_THRESHOLD:
@@ -83,11 +96,10 @@ def read_look(channels: bytes, effects: list[str]) -> DmxLook:
         kelvin = MIN_KELVIN + share * (MAX_KELVIN - MIN_KELVIN)
         look[ATTR_COLOR_TEMP_KELVIN] = round(kelvin / 50) * 50
     else:
-        look[ATTR_BRIGHTNESS] = round(dimmer * max(red, green, blue) / 255)
+        level = max(red, green, blue)
+        look[ATTR_BRIGHTNESS] = max(1, round(dimmer * level / 255))
         hue, saturation = color_RGB_to_hs(red, green, blue)
-        look[ATTR_HS_COLOR] = (round(hue), round(saturation))
-    if not look[ATTR_BRIGHTNESS]:
-        return DmxLook(speed=pixel_speed)
+        look[ATTR_HS_COLOR] = (round(hue), round(saturation)) if level else last_color
     return DmxLook(tuple(look.items()), pixel_speed)
 
 
@@ -111,6 +123,7 @@ class DmxFixture:
         self._unique_id = unique_id
         self._list_effects = list_effects
         self._hold_peaks = hold_peaks
+        self._last_color: HueSaturation = (0, 0)
         self._peak: DmxLook | None = None
         self._target: DmxLook | None = None
         self._sent: DmxLook | None = None
@@ -123,7 +136,8 @@ class DmxFixture:
         channels = universe_channels[self._first_index : end]
         if len(channels) < CHANNEL_COUNT:
             return
-        target = read_look(channels, self._list_effects())
+        target = read_look(channels, self._list_effects(), self._last_color)
+        self._last_color = target.color or self._last_color
         if self._sent is None and not target.attributes:
             # Controllers start with zeros, which must not switch off the light.
             self._sent = target
