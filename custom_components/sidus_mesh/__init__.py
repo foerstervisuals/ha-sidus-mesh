@@ -2,58 +2,51 @@
 
 from __future__ import annotations
 
+from functools import partial
+from itertools import pairwise
+
+import voluptuous as vol
 from homeassistant.const import (
-    CONF_TYPE,
     CONF_LIGHTS,
     CONF_NAME,
     EVENT_HOMEASSISTANT_STOP,
     Platform,
 )
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.discovery import async_load_platform
 from homeassistant.helpers.typing import ConfigType
-import voluptuous as vol
 
 from .card import async_register_card
 from .const import (
     CONF_APP_KEY,
-    CONF_BACKGROUND,
-    CONF_BACKGROUND_BRIGHTNESS,
     CONF_BATTERY,
     CONF_COLOR,
-    CONF_COLORS,
-    CONF_DIRECTION,
-    CONF_DURATION,
+    CONF_DMX,
+    CONF_DMX_ADDRESS,
     CONF_EFFECTS,
     CONF_INITIAL_SEQUENCE,
-    CONF_LENGTH,
     CONF_MAX_KELVIN,
     CONF_MIN_KELVIN,
     CONF_NET_KEY,
     CONF_NODE_ADDRESS,
     CONF_PIXEL_EFFECTS,
     CONF_SOURCE_ADDRESS,
-    CONF_SPEED,
-    CONF_TRANSITION,
+    CONF_UNIVERSE,
     DEFAULT_SOURCE_ADDRESS,
     DOMAIN,
 )
+from .dmx import CHANNEL_COUNT, ArtNetReceiver, DmxFixture
+from .effects import (
+    BUILT_IN_EFFECTS,
+    CustomEffects,
+    async_register_effect_commands,
+    create_effects,
+    validate_pixel_effect,
+)
 from .hub import MAX_SEQUENCE, SidusMeshHub
 from .mesh import MeshNetwork
-from .pixel import (
-    DEFAULT_DURATION,
-    DIRECTIONS,
-    LENGTHS,
-    MAX_SPEED,
-    PIXEL_EFFECT_TYPES,
-    PIXEL_EFFECTS,
-    TRANSITIONS,
-    PixelEffect,
-    create_pixel_effect,
-    is_double_chase,
-)
-from .protocol import EFFECTS
+from .pixel import PIXEL_EFFECTS
 
 UNICAST_ADDRESS = vol.All(vol.Coerce(int), vol.Range(min=0x0001, max=0x7FFF))
 KELVIN = vol.All(vol.Coerce(int), vol.Range(min=1800, max=20000))
@@ -80,90 +73,27 @@ def _check_addresses(config: ConfigType) -> ConfigType:
         raise vol.Invalid("Every light needs its own node_address")
     if config[CONF_SOURCE_ADDRESS] in addresses:
         raise vol.Invalid("source_address is already used by a light")
-    return config
 
-
-def _check_pixel_effect(config: ConfigType) -> ConfigType:
-    effect_type = PIXEL_EFFECT_TYPES[config[CONF_TYPE]]
-    color_count = len(config[CONF_COLORS])
-    if color_count not in effect_type.color_counts:
-        color_counts = " or ".join(map(str, effect_type.color_counts))
-        raise vol.Invalid(f"{config[CONF_TYPE]} needs {color_counts} colors")
-    if CONF_LENGTH in config and not effect_type.is_chase:
-        raise vol.Invalid(f"{config[CONF_TYPE]} has no length")
-    if config.get(CONF_LENGTH) == "long" and is_double_chase(
-        config[CONF_TYPE], color_count
-    ):
-        raise vol.Invalid(f"{config[CONF_TYPE]} with 2 colors cannot be long")
-    if CONF_BACKGROUND in config and not effect_type.is_chase:
-        raise vol.Invalid(f"{config[CONF_TYPE]} has no background")
-    if config[CONF_DIRECTION] not in effect_type.directions:
-        raise vol.Invalid(
-            f"{config[CONF_TYPE]} only supports {', '.join(effect_type.directions)}"
-        )
-    if CONF_SPEED in config and not effect_type.has_speed:
-        raise vol.Invalid(f"{config[CONF_TYPE]} has no adjustable speed")
-    if config[CONF_TYPE] != "color_cycle":
-        for option in (CONF_DURATION, CONF_TRANSITION):
-            if option in config:
-                raise vol.Invalid(f"{config[CONF_TYPE]} has no {option}")
-    if config[CONF_NAME] in BUILT_IN_EFFECTS:
-        raise vol.Invalid(f"{config[CONF_NAME]} is the name of a built-in effect")
-    return config
-
-
-def _create_pixel_effects(light: ConfigType) -> dict[str, PixelEffect]:
-    return PIXEL_EFFECTS | {
-        effect[CONF_NAME]: create_pixel_effect(
-            effect[CONF_TYPE],
-            effect[CONF_COLORS],
-            effect.get(CONF_BACKGROUND),
-            effect[CONF_BACKGROUND_BRIGHTNESS],
-            effect.get(CONF_SPEED),
-            effect[CONF_DIRECTION],
-            effect.get(CONF_LENGTH, "medium"),
-            effect.get(CONF_DURATION, DEFAULT_DURATION),
-            effect.get(CONF_TRANSITION, "step"),
-        )
-        for effect in light[CONF_PIXEL_EFFECTS]
-    }
-
-
-BUILT_IN_EFFECTS = [*EFFECTS, *PIXEL_EFFECTS]
-
-HUE_SATURATION = vol.ExactSequence(
-    (
-        vol.All(vol.Coerce(float), vol.Range(min=0, max=360)),
-        vol.All(vol.Coerce(float), vol.Range(min=0, max=100)),
+    dmx_addresses = sorted(
+        light[CONF_DMX_ADDRESS]
+        for light in config[CONF_LIGHTS]
+        if CONF_DMX_ADDRESS in light
     )
-)
+    if dmx_addresses and CONF_DMX not in config:
+        raise vol.Invalid("dmx_address needs the option dmx")
+    for first, second in pairwise(dmx_addresses):
+        if second - first < CHANNEL_COUNT:
+            raise vol.Invalid(f"dmx_address {second} overlaps with {first}")
+    return config
 
-PIXEL_EFFECT_SCHEMA = vol.All(
-    {
-        vol.Required(CONF_NAME): cv.string,
-        vol.Required(CONF_TYPE): vol.In(PIXEL_EFFECT_TYPES),
-        vol.Optional(CONF_COLORS, default=[]): [HUE_SATURATION],
-        vol.Optional(CONF_BACKGROUND): HUE_SATURATION,
-        vol.Optional(CONF_BACKGROUND_BRIGHTNESS, default=100): vol.All(
-            vol.Coerce(float), vol.Range(min=0, max=100)
-        ),
-        vol.Optional(CONF_DIRECTION, default="right"): vol.In(DIRECTIONS),
-        vol.Optional(CONF_LENGTH): vol.In(LENGTHS),
-        vol.Optional(CONF_DURATION): vol.All(
-            vol.Coerce(float), vol.Range(min=0.1, max=10)
-        ),
-        vol.Optional(CONF_TRANSITION): vol.In(TRANSITIONS),
-        vol.Optional(CONF_SPEED): vol.All(
-            vol.Coerce(int), vol.Range(min=1, max=MAX_SPEED)
-        ),
-    },
-    _check_pixel_effect,
-)
 
 LIGHT_SCHEMA = vol.All(
     {
         vol.Required(CONF_NAME): cv.string,
         vol.Required(CONF_NODE_ADDRESS): UNICAST_ADDRESS,
+        vol.Optional(CONF_DMX_ADDRESS): vol.All(
+            vol.Coerce(int), vol.Range(min=1, max=513 - CHANNEL_COUNT)
+        ),
         vol.Optional(CONF_MIN_KELVIN, default=2000): KELVIN,
         vol.Optional(CONF_MAX_KELVIN, default=10000): KELVIN,
         vol.Optional(CONF_COLOR, default=True): cv.boolean,
@@ -172,7 +102,7 @@ LIGHT_SCHEMA = vol.All(
             cv.ensure_list, [vol.In(BUILT_IN_EFFECTS)]
         ),
         vol.Optional(CONF_PIXEL_EFFECTS, default=[]): vol.All(
-            cv.ensure_list, [PIXEL_EFFECT_SCHEMA]
+            cv.ensure_list, [validate_pixel_effect]
         ),
     },
     _check_light,
@@ -190,6 +120,11 @@ CONFIG_SCHEMA = vol.Schema(
                 vol.Optional(CONF_INITIAL_SEQUENCE, default=1): vol.All(
                     vol.Coerce(int), vol.Range(min=1, max=MAX_SEQUENCE)
                 ),
+                vol.Optional(CONF_DMX): {
+                    vol.Optional(CONF_UNIVERSE, default=0): vol.All(
+                        vol.Coerce(int), vol.Range(min=0, max=0x7FFF)
+                    )
+                },
                 vol.Required(CONF_LIGHTS): vol.All(
                     cv.ensure_list, vol.Length(min=1), [LIGHT_SCHEMA]
                 ),
@@ -219,10 +154,21 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         {light[CONF_NODE_ADDRESS]: light[CONF_NAME] for light in lights},
         mesh_config[CONF_INITIAL_SEQUENCE],
         {light[CONF_NODE_ADDRESS] for light in lights if light[CONF_BATTERY]},
-        {light[CONF_NODE_ADDRESS]: _create_pixel_effects(light) for light in lights},
+        {
+            light[CONF_NODE_ADDRESS]: PIXEL_EFFECTS
+            | create_effects(light[CONF_PIXEL_EFFECTS])
+            for light in lights
+        },
     )
     await hub.async_load()
     hass.data[DOMAIN] = hub
+
+    configured_names = {
+        effect[CONF_NAME] for light in lights for effect in light[CONF_PIXEL_EFFECTS]
+    }
+    custom_effects = CustomEffects(hass, hub, configured_names)
+    await custom_effects.async_load()
+    async_register_effect_commands(hass, custom_effects)
 
     async def disconnect(_event: Event) -> None:
         await hub.async_disconnect()
@@ -238,5 +184,31 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         hass.async_create_task(
             async_load_platform(hass, platform, DOMAIN, discovery_info, config)
         )
+    if CONF_DMX in mesh_config:
+        await _async_start_dmx(hass, hub, mesh_config, network.network_id.hex())
     hass.async_create_background_task(hub.async_refresh(), f"{DOMAIN} first refresh")
     return True
+
+
+async def _async_start_dmx(
+    hass: HomeAssistant, hub: SidusMeshHub, config: ConfigType, network_id: str
+) -> None:
+    """Offer the lights as DMX fixtures."""
+    fixtures = [
+        DmxFixture(
+            hass,
+            light[CONF_DMX_ADDRESS],
+            f"{network_id}_{light[CONF_NODE_ADDRESS]:04x}",
+            partial(hub.list_dmx_effects, light[CONF_NODE_ADDRESS]),
+        )
+        for light in config[CONF_LIGHTS]
+        if CONF_DMX_ADDRESS in light
+    ]
+    receiver = ArtNetReceiver(hass, config[CONF_DMX][CONF_UNIVERSE], fixtures)
+    await receiver.async_start()
+
+    @callback
+    def stop(_event: Event) -> None:
+        receiver.stop()
+
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop)

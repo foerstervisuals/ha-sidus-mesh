@@ -91,12 +91,15 @@ class PixelEffect:
     speed: int = DEFAULT_SPEED
     has_fixed_speed: bool = False
 
+    command = COMMAND_PIXEL_EFFECT
+    includes_brightness = False
+
     def with_speed(self, speed: int) -> PixelEffect:
         """Return the effect with a speed in cm/s, unless it has its own."""
         return self if self.has_fixed_speed else replace(self, speed=speed)
 
-    def encode(self, intensity: int) -> list[int]:
-        """Return the payload fields of all messages."""
+    def encode(self, intensity: int) -> list[tuple[int, int]]:
+        """Return commands and payload fields of all messages."""
         colors = [
             _COLOR_SLOT | index << 56 | slot.encode(intensity)
             for index, slot in enumerate(self.slots)
@@ -104,7 +107,9 @@ class PixelEffect:
         start = _START | self.start
         if self.speed_bit is not None:
             start |= self.speed << self.speed_bit
-        return [self.effect_id << 64 | fields for fields in (*colors, start)]
+        return [
+            (self.command, self.effect_id << 64 | fields) for fields in (*colors, start)
+        ]
 
 
 @dataclass(frozen=True)
@@ -113,9 +118,9 @@ class RecordedPixelEffect(PixelEffect):
 
     recorded: tuple[int, ...] = ()
 
-    def encode(self, intensity: int) -> list[int]:
-        """Return the recorded payload fields."""
-        return list(self.recorded)
+    def encode(self, intensity: int) -> list[tuple[int, int]]:
+        """Return the command with the recorded payload fields."""
+        return [(self.command, fields) for fields in self.recorded]
 
 
 def _create_color(color: HueSaturation, brightness: float = 1) -> ColorSlot:

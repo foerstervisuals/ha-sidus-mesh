@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable
 import logging
+from collections.abc import Iterable
+from dataclasses import replace
 
 from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
@@ -13,6 +14,7 @@ from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
+from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import APP_SOURCE_ADDRESS, DOMAIN, POLL_INTERVAL
@@ -27,7 +29,8 @@ from .mesh import (
     ProxyReassembler,
     split_proxy_pdu,
 )
-from .pixel import DEFAULT_SPEED, PixelEffect
+from .pattern import AnyPixelEffect
+from .pixel import DEFAULT_SPEED
 from .protocol import (
     BatteryReport,
     LightState,
@@ -52,6 +55,7 @@ RECONNECT_DELAYS = (1, 2, 5, 10, 15, 15)
 GRACE_PERIOD = 45
 SEQUENCE_BLOCK = 1000
 MAX_SEQUENCE = 0xFFFFFF
+PREVIEW_EFFECT = "Vorschau"
 
 
 class SequenceCounter:
@@ -93,7 +97,7 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
         node_names: dict[int, str],
         initial_sequence: int,
         battery_nodes: set[int],
-        pixel_effects: dict[int, dict[str, PixelEffect]],
+        pixel_effects: dict[int, dict[str, AnyPixelEffect]],
     ) -> None:
         super().__init__(
             hass,
@@ -106,6 +110,9 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
         self.battery_reports: dict[int, BatteryReport] = {}
         self.brightness_limits = dict.fromkeys(node_names, 100)
         self._pixel_effects = pixel_effects
+        self.custom_effect_configs: dict[str, ConfigType] = {}
+        self._custom_effects: dict[str, AnyPixelEffect] = {}
+        self._preview_effects: dict[str, AnyPixelEffect] = {}
         self.pixel_speeds = dict.fromkeys(node_names, DEFAULT_SPEED)
         self._battery_nodes = battery_nodes
         self._network = network
@@ -153,13 +160,47 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
         self.brightness_limits[node_address] = percentage
         self.async_update_listeners()
 
-    def get_pixel_effects(self, node_address: int) -> dict[str, PixelEffect]:
+    def get_pixel_effects(self, node_address: int) -> dict[str, AnyPixelEffect]:
         """Return the pixel effects of a light at its current speed."""
         speed = self.pixel_speeds[node_address]
-        return {
-            name: effect.with_speed(speed)
-            for name, effect in self._pixel_effects[node_address].items()
-        }
+        effects = (
+            self._pixel_effects[node_address]
+            | self._custom_effects
+            | self._preview_effects
+        )
+        return {name: effect.with_speed(speed) for name, effect in effects.items()}
+
+    def list_dmx_effects(self, node_address: int) -> list[str]:
+        """Return the pixel effects in the order of the DMX effect channel."""
+        return [*self._pixel_effects[node_address], *self._custom_effects]
+
+    @callback
+    def set_custom_effects(
+        self, configs: dict[str, ConfigType], effects: dict[str, AnyPixelEffect]
+    ) -> None:
+        """Replace the effects that were created in the dashboard."""
+        self._mark_changed(
+            name
+            for name, effect in self._custom_effects.items()
+            if effects.get(name) != effect
+        )
+        self.custom_effect_configs = configs
+        self._custom_effects = effects
+        self.async_update_listeners()
+
+    @callback
+    def set_preview_effect(self, effect: AnyPixelEffect) -> None:
+        """Set the effect that runs under the preview name."""
+        self._mark_changed([PREVIEW_EFFECT])
+        self._preview_effects = {PREVIEW_EFFECT: effect}
+
+    @callback
+    def _mark_changed(self, names: Iterable[str]) -> None:
+        """Forget running effects so that their new version gets sent."""
+        changed_names = set(names)
+        for node_address, state in self.data.items():
+            if state.effect in changed_names:
+                self.data[node_address] = replace(state, effect=None)
 
     @callback
     def set_pixel_speed(self, node_address: int, speed: int) -> None:

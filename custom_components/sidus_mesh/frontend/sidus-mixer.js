@@ -1,3 +1,14 @@
+import { EDITOR_STYLE, EffectEditor } from "./effect-editor.js";
+import {
+  PATTERN_TYPE,
+  createElement,
+  kelvinToCssColor,
+  toCssColor,
+  toDots,
+  toLoopingGradient,
+  toPatternGradient,
+} from "./helpers.js";
+
 const PLATFORM = "sidus_mesh";
 const PRESET_COUNT = 8;
 const HOLD_MS = 600;
@@ -138,7 +149,7 @@ const STYLE = `
   .hint { font-size: 12px; color: #a3a3ad; margin: 0; line-height: 1.4; }
   .presets { grid-template-columns: repeat(4, 1fr); }
   .preset.empty { background: none; box-shadow: inset 0 0 0 1px #34343a; color: #8d8d97; }
-  .preset.saving { background: var(--accent); color: #161616; }
+  .pad.saving { background: var(--accent); color: #161616; }
   .flashes {
     display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; position: sticky;
     bottom: 0; padding: 12px 0 max(4px, env(safe-area-inset-bottom)); background: #161616; z-index: 1;
@@ -162,49 +173,9 @@ const STYLE = `
     .mixer { padding: 12px; }
     .tabs button { padding: 7px 9px; }
   }
+  .pad.new { background: none; box-shadow: inset 0 0 0 1px #55555f; }
   @media (prefers-reduced-motion: reduce) { .pad, .flash, .tap { transition: none; } }
 `;
-
-const createElement = (tag, className, text) => {
-  const element = document.createElement(tag);
-  if (tag === "button") element.type = "button";
-  if (className) element.className = className;
-  if (text !== undefined) element.textContent = text;
-  return element;
-};
-
-const toCssColor = ([hue, saturation]) =>
-  `hsl(${hue} 100% ${100 - saturation / 2}%)`;
-
-const kelvinToCssColor = (kelvin) => {
-  const [from, to, share] =
-    kelvin < 6000
-      ? [[255, 160, 80], [255, 250, 244], (kelvin - 2000) / 4000]
-      : [[255, 250, 244], [200, 220, 255], (kelvin - 6000) / 4000];
-  const limited = Math.min(1, Math.max(0, share));
-  return `rgb(${from.map((value, i) => Math.round(value + (to[i] - value) * limited))})`;
-};
-
-const toLoopingGradient = (colors) => {
-  const looped = [...colors, ...colors, colors[0]];
-  return `linear-gradient(90deg, ${looped.map(toCssColor).join(", ")})`;
-};
-
-const toDots = (colors) => {
-  const stops = [0, 50].flatMap((offset) =>
-    colors.flatMap((color, index) => {
-      const start = offset + 12 + index * 9;
-      const css = toCssColor(color);
-      return [
-        `transparent ${start}%`,
-        `${css} ${start + 1}%`,
-        `${css} ${start + 7}%`,
-        `transparent ${start + 8}%`,
-      ];
-    }),
-  );
-  return `linear-gradient(90deg, ${stops.join(", ")})`;
-};
 
 class SidusMixer extends HTMLElement {
   constructor() {
@@ -256,15 +227,14 @@ class SidusMixer extends HTMLElement {
     this._hass = hass;
     if (isFirst) this._loadPresets();
     const lights = this._findLights();
-    const structure = JSON.stringify(
-      lights.map((id) => [id, hass.states[id].attributes.effect_list]),
-    );
+    const structure = JSON.stringify(lights);
     if (structure !== this._structure) {
       this._structure = structure;
       this._lights = lights;
       this._selected = new Set(lights);
       this._render();
     }
+    this._updateEffectPads();
     this._update();
   }
 
@@ -522,6 +492,7 @@ class SidusMixer extends HTMLElement {
   }
 
   _describeEffect(name) {
+    if (name === "Vorschau" && this._previewEffect) return this._previewEffect;
     for (const light of this._lights) {
       const own = this._hass.states[light].attributes.pixel_effects?.[name];
       if (own) return own;
@@ -551,7 +522,7 @@ class SidusMixer extends HTMLElement {
 
   _render() {
     const style = createElement("style");
-    style.textContent = STYLE;
+    style.textContent = STYLE + EDITOR_STYLE;
     const mixer = createElement("section", "mixer");
     mixer.setAttribute("aria-label", "Lichtmixer");
     this._message = createElement("p", "message");
@@ -572,7 +543,14 @@ class SidusMixer extends HTMLElement {
     side.append(this._renderColors(), this._renderFaders());
     main.append(this._renderEffects(), side);
     mixer.append(this._renderBars(), main, this._renderPresets(), this._renderFlashes());
-    this._renderEffectPads();
+    this._editor = new EffectEditor({
+      onTest: (effect) => this._testEffect(effect),
+      onSave: (effect, previousName) => this._saveEffect(effect, previousName),
+      onDelete: (name) => this._deleteEffect(name),
+      onClose: (isSaved) => this._closeEditor(isSaved),
+    });
+    mixer.append(this._editor.element);
+    this._effectSignature = undefined;
   }
 
   _renderBars() {
@@ -619,7 +597,8 @@ class SidusMixer extends HTMLElement {
       button.setAttribute("role", "tab");
       button.addEventListener("click", () => {
         this._tab = key;
-        this._renderEffectPads();
+        this._effectSignature = undefined;
+        this._updateEffectPads();
         this._update();
       });
       tabs.append(button);
@@ -628,28 +607,109 @@ class SidusMixer extends HTMLElement {
     const panel = this._renderPanel("Effekte", tabs);
     panel.classList.add("effects");
     this._effectGrid = createElement("div", "pads");
-    panel.append(this._effectGrid);
+    this._effectHint = createElement("p", "hint", "Eigene Pads zum Bearbeiten gedrückt halten.");
+    this._effectHint.hidden = true;
+    panel.append(this._effectGrid, this._effectHint);
     return panel;
   }
 
-  _renderEffectPads() {
+  _updateEffectPads() {
+    if (!this._lights?.length) return;
+    const signature = JSON.stringify(
+      this._lights.map((id) => {
+        const { effect_list, pixel_effects, editable_effects } =
+          this._hass.states[id].attributes;
+        return [effect_list, pixel_effects, editable_effects];
+      }),
+    );
+    if (signature === this._effectSignature) return;
+    // Lights without a connection report no effects; keep the pads until they return.
+    const names = this._listEffects(this._tab);
+    if (this._effectSignature && !this._hasEffectLists()) return;
+    this._effectSignature = signature;
+
     for (const [key, button] of this._tabButtons) {
       button.setAttribute("aria-selected", String(key === this._tab));
     }
-    this._effectPads = this._listEffects(this._tab).map((name) => {
-      const pad = createElement("button", "pad", name.replace("Pixel: ", ""));
-      const swatch = createElement("span", "swatch");
-      const colors = this._describeEffect(name).colors.map(toCssColor);
-      swatch.style.background =
-        colors.length > 1 ? `linear-gradient(90deg, ${colors.join(", ")})` : colors[0];
-      pad.append(swatch);
-      pad.addEventListener("click", () => this._applyLook({ effect: name }));
-      return { name, pad };
-    });
-    this._effectGrid.replaceChildren(...this._effectPads.map(({ pad }) => pad));
-    if (!this._effectPads.length) {
+    this._effectPads = names.map((name) => this._createEffectPad(name));
+    const pads = this._effectPads.map(({ pad }) => pad);
+    if (this._tab === "own" && this._hass.user?.is_admin) {
+      const newPad = createElement("button", "pad new", "Neuer Effekt");
+      newPad.addEventListener("click", () => this._openEditor());
+      pads.push(newPad);
+    }
+    this._effectGrid.replaceChildren(...pads);
+    if (!pads.length) {
       this._effectGrid.append(createElement("p", "hint", "Hier gibt es noch keine Effekte."));
     }
+    this._effectHint.hidden = !this._editableEffects().size || this._tab !== "own";
+  }
+
+  _hasEffectLists() {
+    return this._lights.some((id) => this._hass.states[id].attributes.effect_list);
+  }
+
+  _editableEffects() {
+    const isAdmin = this._hass.user?.is_admin;
+    return new Set(
+      this._lights.flatMap((id) =>
+        isAdmin ? (this._hass.states[id].attributes.editable_effects ?? []) : [],
+      ),
+    );
+  }
+
+  _createEffectPad(name) {
+    const pad = createElement("button", "pad", name.replace("Pixel: ", ""));
+    const swatch = createElement("span", "swatch");
+    swatch.style.background = this._effectBackground(name);
+    pad.append(swatch);
+    const start = () => this._applyLook({ effect: name });
+    if (this._editableEffects().has(name)) {
+      this._addHold(pad, start, () => this._openEditor(this._describeEffect(name)));
+    } else {
+      pad.addEventListener("click", start);
+    }
+    return { name, pad };
+  }
+
+  _effectBackground(name) {
+    const { type, colors, pixels } = this._describeEffect(name);
+    if (type === PATTERN_TYPE) return toPatternGradient(pixels);
+    return toLoopingGradient(colors);
+  }
+
+  _openEditor(effect) {
+    if (this._flash) return;
+    this._looksBeforeEditing = this._lights.map((light) => [light, this._readLook(light)]);
+    this._isTested = false;
+    this._editor.open(effect);
+  }
+
+  _closeEditor(isSaved) {
+    if (this._isTested && !isSaved) this._applyLooks(this._looksBeforeEditing);
+  }
+
+  async _testEffect(effect) {
+    const { effect: name } = await this._hass.callWS({
+      type: "sidus_mesh/effect/preview",
+      effect,
+    });
+    this._isTested = true;
+    this._previewEffect = effect;
+    this._applyLook({ effect: name });
+  }
+
+  async _saveEffect(effect, previousName) {
+    await this._hass.callWS({
+      type: "sidus_mesh/effect/save",
+      effect,
+      ...(previousName && { previous_name: previousName }),
+    });
+    this._applyLook({ effect: effect.name });
+  }
+
+  _deleteEffect(name) {
+    return this._hass.callWS({ type: "sidus_mesh/effect/delete", name });
   }
 
   _renderColors() {
@@ -786,6 +846,7 @@ class SidusMixer extends HTMLElement {
       timer = setTimeout(() => {
         isHeld = true;
         pad.classList.add("saving");
+        setTimeout(() => pad.classList.remove("saving"), HOLD_MS);
         onHold();
       }, HOLD_MS);
     };
@@ -899,7 +960,8 @@ class SidusMixer extends HTMLElement {
   _updateGlow(glow, look) {
     glow.style.opacity = look?.brightness ? 0.35 + (0.65 * look.brightness) / 255 : 1;
     const { brightness: _brightness, ...appearance } = look ?? { off: true };
-    const key = JSON.stringify(appearance);
+    const isPreview = look?.effect === "Vorschau";
+    const key = JSON.stringify([appearance, isPreview && this._previewEffect]);
     if (glow.dataset.look === key) return;
     glow.dataset.look = key;
     glow.getAnimations().forEach((animation) => animation.cancel());
@@ -913,7 +975,12 @@ class SidusMixer extends HTMLElement {
         : kelvinToCssColor(look.color_temp_kelvin ?? 5600);
       return;
     }
-    const { type, colors } = this._describeEffect(look.effect);
+    const { type, colors, pixels } = this._describeEffect(look.effect);
+    if (type === PATTERN_TYPE) {
+      glow.style.background = toPatternGradient(pixels);
+      glow.style.backgroundSize = "100% 100%";
+      return;
+    }
     const isChase = type.endsWith("_chase");
     glow.style.background = isChase ? toDots(colors) : toLoopingGradient(colors);
     glow.style.backgroundSize = "200% 100%";
@@ -942,7 +1009,7 @@ class SidusMixer extends HTMLElement {
   }
 
   _lookBackground(look) {
-    if (look.effect) return toLoopingGradient(this._describeEffect(look.effect).colors);
+    if (look.effect) return this._effectBackground(look.effect);
     if (look.hs_color) return toCssColor(look.hs_color);
     return kelvinToCssColor(look.color_temp_kelvin ?? 5600);
   }

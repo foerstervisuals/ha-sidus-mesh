@@ -15,15 +15,17 @@ from homeassistant.components.light import (
     LightEntity,
     LightEntityFeature,
 )
-from homeassistant.const import CONF_NAME, CONF_TYPE
+from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
+    ATTR_DMX_EFFECTS,
+    ATTR_EDITABLE_EFFECTS,
     CONF_COLOR,
-    CONF_COLORS,
+    CONF_DMX_ADDRESS,
     CONF_EFFECTS,
     CONF_MAX_KELVIN,
     CONF_MIN_KELVIN,
@@ -31,13 +33,14 @@ from .const import (
     CONF_PIXEL_EFFECTS,
     DOMAIN,
 )
+from .dmx import effect_values
 from .hub import SidusMeshHub
-from .pixel import PixelEffect
+from .pattern import AnyPixelEffect
 from .protocol import (
     LightState,
     brightness_to_intensity,
-    encode_effect_stop,
     encode_change,
+    encode_effect_stop,
     encode_power,
     intensity_to_brightness,
 )
@@ -65,7 +68,9 @@ async def async_setup_platform(
 class SidusLight(CoordinatorEntity[SidusMeshHub], LightEntity):
     """A light in the Sidus mesh."""
 
-    _unrecorded_attributes = frozenset({CONF_PIXEL_EFFECTS})
+    _unrecorded_attributes = frozenset(
+        {CONF_PIXEL_EFFECTS, ATTR_EDITABLE_EFFECTS, ATTR_DMX_EFFECTS}
+    )
 
     def __init__(self, hub: SidusMeshHub, config: ConfigType, network_id: str) -> None:
         super().__init__(hub)
@@ -77,18 +82,12 @@ class SidusLight(CoordinatorEntity[SidusMeshHub], LightEntity):
         self._attr_supported_color_modes = {ColorMode.COLOR_TEMP}
         if config[CONF_COLOR]:
             self._attr_supported_color_modes.add(ColorMode.HS)
-        self._attr_extra_state_attributes = {
-            CONF_PIXEL_EFFECTS: {
-                effect[CONF_NAME]: {
-                    CONF_TYPE: effect[CONF_TYPE],
-                    CONF_COLORS: effect[CONF_COLORS],
-                }
-                for effect in config[CONF_PIXEL_EFFECTS]
-            }
-        }
+        self._dmx_address: int | None = config.get(CONF_DMX_ADDRESS)
+        self._effect_configs: list[ConfigType] = config[CONF_PIXEL_EFFECTS]
+        self._configured_effects: list[str] = []
         if config[CONF_EFFECTS] or config[CONF_PIXEL_EFFECTS]:
             self._attr_supported_features = LightEntityFeature.EFFECT
-            self._attr_effect_list = [
+            self._configured_effects = [
                 EFFECT_OFF,
                 *config[CONF_EFFECTS],
                 *(effect[CONF_NAME] for effect in config[CONF_PIXEL_EFFECTS]),
@@ -99,8 +98,32 @@ class SidusLight(CoordinatorEntity[SidusMeshHub], LightEntity):
         return self.coordinator.data[self._node_address]
 
     @property
-    def _pixel_effects(self) -> dict[str, PixelEffect]:
+    def _pixel_effects(self) -> dict[str, AnyPixelEffect]:
         return self.coordinator.get_pixel_effects(self._node_address)
+
+    @property
+    def effect_list(self) -> list[str] | None:
+        """Return the configured effects and those created in the dashboard."""
+        if not self._configured_effects:
+            return None
+        return [*self._configured_effects, *self.coordinator.custom_effect_configs]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the settings of the own effects for the dashboard card."""
+        custom_effects = self.coordinator.custom_effect_configs
+        attributes: dict[str, Any] = {
+            CONF_PIXEL_EFFECTS: {
+                effect[CONF_NAME]: effect
+                for effect in (*self._effect_configs, *custom_effects.values())
+            },
+            ATTR_EDITABLE_EFFECTS: list(custom_effects),
+        }
+        if self._dmx_address:
+            effects = self.coordinator.list_dmx_effects(self._node_address)
+            attributes[CONF_DMX_ADDRESS] = self._dmx_address
+            attributes[ATTR_DMX_EFFECTS] = effect_values(effects)
+        return attributes
 
     @property
     def _max_intensity(self) -> int:

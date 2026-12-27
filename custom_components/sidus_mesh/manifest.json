@@ -7,12 +7,14 @@
   "dependencies": [
     "bluetooth_adapters",
     "frontend",
-    "http"
+    "http",
+    "network",
+    "websocket_api"
   ],
   "documentation": "https://github.com/foerstervisuals/ha-sidus-mesh",
   "integration_type": "hub",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/foerstervisuals/ha-sidus-mesh/issues",
   "requirements": [],
-  "version": "0.7.0"
+  "version": "0.9.0"
 }

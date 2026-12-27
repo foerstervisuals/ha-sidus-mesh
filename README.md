@@ -90,7 +90,34 @@ cards:
 
 - Ein Tipp auf eine Lampe oben nimmt sie in die Steuerung auf oder heraus.
 - Strobe, Blinder, Turbo und Blackout wirken nur, solange die Taste gehalten wird.
+- „Neuer Effekt“ öffnet den Editor für Lauflichter, Farbverläufe, Farbwechsel, Regenbogen und frei bemalte Pixel (32 pro Lampe). Gedrückt halten bearbeitet ein eigenes Pad. Dafür sind Administratorrechte nötig.
 - Presets speicherst du durch Halten, ein Tipp ruft sie ab. Sie liegen im Benutzerprofil von Home Assistant.
 - Tap-Tempo rechnet mit 120 cm Lampenlänge: ein Durchlauf pro Schlag.
 
-Nicht enthalten: frei setzbare einzelne Pixel, Koppeln neuer Lampen.
+## DMX über das Netzwerk
+
+Home Assistant kann die Lampen als virtuelle DMX-Lampen mit je 8 Kanälen anbieten und empfängt dafür Art-Net (UDP-Port 6454):
+
+```yaml
+sidus_mesh:
+  dmx:
+    universe: 0
+  lights:
+    - name: "INFINIBAR PB12-A"
+      node_address: 2
+      dmx_address: 1
+```
+
+| Kanal | Funktion |
+|---|---|
+| 1 | Dimmer, 0 schaltet aus |
+| 2 bis 4 | Rot, Grün, Blau |
+| 5 | Weiß: 0 aus, 1 bis 255 von 2000 bis 10000 K |
+| 6 | Effekt: 0 aus, danach je 5 Werte pro Effekt |
+| 7 | Pixel-Tempo: 0 unverändert, 1 bis 255 von 1 bis 640 cm/s |
+| 8 | Strobe ab 128 |
+
+Strobe hat Vorrang vor Effekt, Weiß und Farbe. Den Wert für jeden Effekt zeigt das Attribut `dmx_effects` der Lampe.
+Die Lampen nehmen etwa 5 Befehle pro Sekunde an. Schnelle Fades werden deshalb stufig. Jedes Gerät im Netzwerk kann Art-Net senden.
+
+Nicht enthalten: Effekte im Speicher der Lampe, Koppeln neuer Lampen.

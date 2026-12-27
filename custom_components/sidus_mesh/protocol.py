@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from .pixel import COMMAND_PIXEL_EFFECT, PixelEffect
+from .pattern import COMMAND_PIXEL_COLOR, AnyPixelEffect
+from .pixel import COMMAND_PIXEL_EFFECT
 
 SIDUS_OPCODE = 0x26
 PAYLOAD_LENGTH = 10
@@ -213,30 +214,31 @@ def encode_change(
     current: LightState,
     target: LightState,
     intensity: int,
-    pixel_effects: dict[str, PixelEffect],
+    pixel_effects: dict[str, AnyPixelEffect],
 ) -> list[bytes]:
     """Return the messages that turn the look of one state into another."""
     if replace(current, is_on=True) == target:
         return []
     is_only_dimmed = replace(current, is_on=True, intensity=target.intensity) == target
-    if is_only_dimmed and target.effect in pixel_effects:
+    effect = pixel_effects.get(target.effect or "")
+    if is_only_dimmed and effect and not effect.includes_brightness:
         # Sending the whole effect again would restart its motion.
         return [encode_brightness(intensity)]
     return encode_look(target, intensity, pixel_effects)
 
 
 def encode_look(
-    state: LightState, intensity: int, pixel_effects: dict[str, PixelEffect]
+    state: LightState, intensity: int, pixel_effects: dict[str, AnyPixelEffect]
 ) -> list[bytes]:
     """Return the messages that apply the effect, color or white of a state."""
-    if state.effect in pixel_effects:
-        return [
-            *(
-                _encode(SETTER | COMMAND_PIXEL_EFFECT, fields)
-                for fields in pixel_effects[state.effect].encode(intensity)
-            ),
-            encode_brightness(intensity),
+    if effect := pixel_effects.get(state.effect or ""):
+        messages = [
+            _encode(SETTER | command, fields)
+            for command, fields in effect.encode(intensity)
         ]
+        if not effect.includes_brightness:
+            messages.append(encode_brightness(intensity))
+        return messages
     if state.effect:
         return encode_effect(state.effect, intensity)
     if state.hue is not None and state.saturation is not None:
@@ -277,7 +279,7 @@ def decode_battery_report(message: bytes) -> BatteryReport | None:
 
 
 def decode_report(
-    message: bytes, previous: LightState, pixel_effects: dict[str, PixelEffect]
+    message: bytes, previous: LightState, pixel_effects: dict[str, AnyPixelEffect]
 ) -> LightState | None:
     """Merge a status report into the previous state; None if it is no report."""
     payload = _extract_payload(message)
@@ -306,17 +308,22 @@ def decode_report(
         )
     if command in (COMMAND_EFFECT, COMMAND_EFFECT_2):
         return _decode_effect_report(command, value, previous)
-    if command == COMMAND_PIXEL_EFFECT:
-        return _decode_pixel_report(value, previous, pixel_effects)
+    if command in (COMMAND_PIXEL_EFFECT, COMMAND_PIXEL_COLOR):
+        return _decode_pixel_report(command, value, previous, pixel_effects)
     return None
 
 
 def _decode_pixel_report(
-    value: int, previous: LightState, pixel_effects: dict[str, PixelEffect]
+    command: int,
+    value: int,
+    previous: LightState,
+    pixel_effects: dict[str, AnyPixelEffect],
 ) -> LightState:
     effect_id = value >> 64 & 0xFF
     matches = [
-        name for name, effect in pixel_effects.items() if effect.effect_id == effect_id
+        name
+        for name, effect in pixel_effects.items()
+        if effect.command == command and effect.effect_id in (None, effect_id)
     ]
     # The report names only the type, which several effects can share.
     if previous.effect in matches:

@@ -11,15 +11,15 @@ from homeassistant.loader import async_get_integration
 
 from .const import DOMAIN
 
-CARD_URL = f"/{DOMAIN}/sidus-mixer.js"
-CARD_PATH = Path(__file__).parent / "frontend" / "sidus-mixer.js"
+CARD_FOLDER = Path(__file__).parent / "frontend"
 
 
 async def async_register_card(hass: HomeAssistant) -> None:
     """Load the card in every dashboard."""
-    await hass.http.async_register_static_paths(
-        [StaticPathConfig(CARD_URL, str(CARD_PATH))]
-    )
     integration = await async_get_integration(hass, DOMAIN)
-    # The version makes browsers load the new file after an update.
-    add_extra_js_url(hass, f"{CARD_URL}?v={integration.version}")
+    # The version makes browsers load the new files after an update.
+    url = f"/{DOMAIN}/{integration.version}"
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(url, str(CARD_FOLDER))]
+    )
+    add_extra_js_url(hass, f"{url}/sidus-mixer.js")
