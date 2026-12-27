@@ -25,6 +25,7 @@ from .const import (
     CONF_DMX,
     CONF_DMX_ADDRESS,
     CONF_EFFECTS,
+    CONF_HOLD_PEAKS,
     CONF_INITIAL_SEQUENCE,
     CONF_MAX_KELVIN,
     CONF_MIN_KELVIN,
@@ -123,7 +124,8 @@ CONFIG_SCHEMA = vol.Schema(
                 vol.Optional(CONF_DMX): {
                     vol.Optional(CONF_UNIVERSE, default=0): vol.All(
                         vol.Coerce(int), vol.Range(min=0, max=0x7FFF)
-                    )
+                    ),
+                    vol.Optional(CONF_HOLD_PEAKS, default=False): cv.boolean,
                 },
                 vol.Required(CONF_LIGHTS): vol.All(
                     cv.ensure_list, vol.Length(min=1), [LIGHT_SCHEMA]
@@ -200,6 +202,7 @@ async def _async_start_dmx(
             light[CONF_DMX_ADDRESS],
             f"{network_id}_{light[CONF_NODE_ADDRESS]:04x}",
             partial(hub.list_dmx_effects, light[CONF_NODE_ADDRESS]),
+            config[CONF_DMX][CONF_HOLD_PEAKS],
         )
         for light in config[CONF_LIGHTS]
         if CONF_DMX_ADDRESS in light

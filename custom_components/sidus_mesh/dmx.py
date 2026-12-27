@@ -53,6 +53,11 @@ class DmxLook:
     attributes: tuple[tuple[str, Any], ...] = ()
     speed: int | None = None
 
+    @property
+    def brightness(self) -> int:
+        """Return the brightness; 0 means off."""
+        return dict(self.attributes).get(ATTR_BRIGHTNESS, 0)
+
 
 def effect_values(effects: list[str]) -> dict[str, int]:
     """Return the middle of the channel range that selects each effect."""
@@ -89,7 +94,8 @@ def read_look(channels: bytes, effects: list[str]) -> DmxLook:
 class DmxFixture:
     """Eight channels that control one light.
 
-    The light is much slower than DMX, so only the newest look gets sent.
+    The light is much slower than DMX, so only the newest look gets sent. With
+    hold_peaks it is the brightest one since the last command, which keeps beats.
     """
 
     def __init__(
@@ -98,11 +104,14 @@ class DmxFixture:
         address: int,
         unique_id: str,
         list_effects: Callable[[], list[str]],
+        hold_peaks: bool = False,
     ) -> None:
         self._hass = hass
         self._first_index = address - 1
         self._unique_id = unique_id
         self._list_effects = list_effects
+        self._hold_peaks = hold_peaks
+        self._peak: DmxLook | None = None
         self._target: DmxLook | None = None
         self._sent: DmxLook | None = None
         self._task: asyncio.Task[None] | None = None
@@ -119,6 +128,10 @@ class DmxFixture:
             # Controllers start with zeros, which must not switch off the light.
             self._sent = target
         self._target = target
+        if self._hold_peaks and (
+            self._peak is None or target.brightness > self._peak.brightness
+        ):
+            self._peak = target
         if target != self._sent and (self._task is None or self._task.done()):
             self._task = self._hass.async_create_background_task(
                 self._async_send(), f"{DOMAIN} dmx {self._unique_id}"
@@ -133,7 +146,7 @@ class DmxFixture:
     async def _async_send(self) -> None:
         has_failed = False
         while self._target is not None and self._target != self._sent:
-            target = self._target
+            target, self._peak = self._peak or self._target, None
             try:
                 await self._async_apply(target)
             except HomeAssistantError as err:

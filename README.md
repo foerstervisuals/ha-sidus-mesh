@@ -117,6 +117,13 @@ sidus_mesh:
 | 7 | Pixel-Tempo: 0 unverändert, 1 bis 255 von 1 bis 640 cm/s |
 | 8 | Strobe ab 128 |
 
+### LedFx
+
+Für Licht zur Musik zusätzlich `hold_peaks: true` unter `dmx` setzen. Dann gewinnt zwischen zwei Befehlen das hellste Bild, damit Beats sichtbar bleiben.
+Gerät in LedFx: Typ Art-Net, ein Pixel pro Lampe, Universe 0, `pre_amble` 255, `post_amble` 0,0,0,0 und `pixels_per_device` 1. Die Lampen brauchen aufeinanderfolgende Adressen (1, 9, 17).
+
+### Hinweise
+
 Strobe hat Vorrang vor Effekt, Weiß und Farbe. Den Wert für jeden Effekt zeigt das Attribut `dmx_effects` der Lampe.
 Die Lampen nehmen etwa 5 Befehle pro Sekunde an. Schnelle Fades werden deshalb stufig. Jedes Gerät im Netzwerk kann Art-Net senden.
 
