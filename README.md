@@ -75,4 +75,22 @@ Jede Farbe besteht aus Farbton (0 bis 360) und Sättigung (0 bis 100).
 Der Regler „Pixel-Tempo“ stellt das Tempo von Color fade, Rainbow und den Lauflichtern ein (1 bis 640 cm/s, Standard 100).
 Mit `speed` bekommt ein eigener Effekt ein festes Tempo. Color cycle nutzt stattdessen `duration`, Fire hat kein einstellbares Tempo.
 
+## Lichtmixer
+
+Die Integration bringt die Karte „Sidus Mixer“ mit. Eine eigene Dashboard-Ansicht dafür:
+
+```yaml
+title: Mixer
+path: mixer
+icon: mdi:tune-vertical
+type: panel
+cards:
+  - type: custom:sidus-mixer
+```
+
+- Ein Tipp auf eine Lampe oben nimmt sie in die Steuerung auf oder heraus.
+- Strobe, Blinder, Turbo und Blackout wirken nur, solange die Taste gehalten wird.
+- Presets speicherst du durch Halten, ein Tipp ruft sie ab. Sie liegen im Benutzerprofil von Home Assistant.
+- Tap-Tempo rechnet mit 120 cm Lampenlänge: ein Durchlauf pro Schlag.
+
 Nicht enthalten: frei setzbare einzelne Pixel, Koppeln neuer Lampen.

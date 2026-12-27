@@ -15,6 +15,7 @@ from homeassistant.helpers.discovery import async_load_platform
 from homeassistant.helpers.typing import ConfigType
 import voluptuous as vol
 
+from .card import async_register_card
 from .const import (
     CONF_APP_KEY,
     CONF_BACKGROUND,
@@ -204,6 +205,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the mesh from configuration.yaml."""
     if DOMAIN not in config:
         return True
+    await async_register_card(hass)
     mesh_config = config[DOMAIN]
     lights = mesh_config[CONF_LIGHTS]
     network = MeshNetwork(

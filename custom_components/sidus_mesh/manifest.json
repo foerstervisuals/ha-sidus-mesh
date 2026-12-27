@@ -5,12 +5,14 @@
     "@foerstervisuals"
   ],
   "dependencies": [
-    "bluetooth_adapters"
+    "bluetooth_adapters",
+    "frontend",
+    "http"
   ],
   "documentation": "https://github.com/foerstervisuals/ha-sidus-mesh",
   "integration_type": "hub",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/foerstervisuals/ha-sidus-mesh/issues",
   "requirements": [],
-  "version": "0.6.1"
+  "version": "0.7.0"
 }
