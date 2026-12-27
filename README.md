@@ -47,6 +47,7 @@ pixel_effects:
   - name: "Neon Lauflicht"
     type: two_pixel_chase
     colors: [[300, 100], [185, 100]]
+    speed: 200
   - name: "Teal Orange"
     type: color_fade
     colors: [[180, 90], [28, 95]]
@@ -61,4 +62,7 @@ Jede Farbe besteht aus Farbton (0 bis 360) und Sättigung (0 bis 100).
 | `two_pixel_chase` | 2 | optional, sonst schwarz |
 | `three_pixel_chase` | 3 | optional, sonst schwarz |
 
-Nicht enthalten: frei setzbare einzelne Pixel, Tempo und Richtung der Pixel-Effekte, Koppeln neuer Lampen.
+Der Regler „Pixel-Tempo“ stellt das Tempo von Color fade, Rainbow und den Lauflichtern ein (1 bis 500 cm/s, Standard 50).
+Mit `speed` bekommt ein eigener Effekt ein festes Tempo. Color cycle und Fire haben kein einstellbares Tempo.
+
+Nicht enthalten: frei setzbare einzelne Pixel, Richtung der Pixel-Effekte, Koppeln neuer Lampen.

@@ -16,6 +16,7 @@ CONF_NODE_ADDRESS = "node_address"
 CONF_BACKGROUND = "background"
 CONF_COLORS = "colors"
 CONF_PIXEL_EFFECTS = "pixel_effects"
+CONF_SPEED = "speed"
 CONF_SOURCE_ADDRESS = "source_address"
 
 APP_SOURCE_ADDRESS = 0x0001

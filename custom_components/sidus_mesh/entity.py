@@ -36,4 +36,4 @@ class SidusBatteryEntity(CoordinatorEntity[SidusMeshHub]):
     @property
     def available(self) -> bool:
         """Return whether the light has reported its battery."""
-        return self.coordinator.is_connected and self._report is not None
+        return self.coordinator.is_available and self._report is not None

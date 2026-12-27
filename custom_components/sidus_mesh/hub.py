@@ -27,7 +27,7 @@ from .mesh import (
     ProxyReassembler,
     split_proxy_pdu,
 )
-from .pixel import PixelEffect
+from .pixel import DEFAULT_SPEED, PixelEffect
 from .protocol import (
     BatteryReport,
     LightState,
@@ -47,6 +47,9 @@ REPORT_TIMEOUT = 2.5
 VERIFY_DELAY = 1.5
 INTENSITY_TOLERANCE = 20
 UNANSWERED_POLLS_BEFORE_WARNING = 3
+SILENT_POLLS_BEFORE_RECONNECT = 2
+RECONNECT_DELAYS = (1, 2, 5, 10, 15, 15)
+GRACE_PERIOD = 45
 SEQUENCE_BLOCK = 1000
 MAX_SEQUENCE = 0xFFFFFF
 
@@ -102,7 +105,8 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
         self.data = {address: LightState() for address in node_names}
         self.battery_reports: dict[int, BatteryReport] = {}
         self.brightness_limits = dict.fromkeys(node_names, 100)
-        self.pixel_effects = pixel_effects
+        self._pixel_effects = pixel_effects
+        self.pixel_speeds = dict.fromkeys(node_names, DEFAULT_SPEED)
         self._battery_nodes = battery_nodes
         self._network = network
         self._node_names = node_names
@@ -110,6 +114,10 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
         self._sequence = SequenceCounter(Store(hass, 1, store_key), initial_sequence)
         self._client: BleakClientWithServiceCache | None = None
         self._reassembler = ProxyReassembler()
+        self._known_proxies: set[str] = set()
+        self._reconnect_task: asyncio.Task[None] | None = None
+        self._lost_at: float | None = None
+        self._silent_polls = 0
         self._connect_lock = asyncio.Lock()
         self._send_lock = asyncio.Lock()
         self._beacon_received = asyncio.Event()
@@ -126,6 +134,15 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
         """Return whether a light currently relays our messages."""
         return self._client is not None and self._client.is_connected
 
+    @property
+    def is_available(self) -> bool:
+        """Return whether the mesh is reachable, ignoring short interruptions."""
+        if self.is_connected:
+            return True
+        if self._lost_at is None:
+            return False
+        return self.hass.loop.time() - self._lost_at < GRACE_PERIOD
+
     def max_intensity(self, node_address: int) -> int:
         """Return the intensity that counts as full brightness for a light."""
         return limit_to_max_intensity(self.brightness_limits[node_address])
@@ -134,6 +151,20 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
     def set_brightness_limit(self, node_address: int, percentage: int) -> None:
         """Set the share of the full intensity a light may use."""
         self.brightness_limits[node_address] = percentage
+        self.async_update_listeners()
+
+    def get_pixel_effects(self, node_address: int) -> dict[str, PixelEffect]:
+        """Return the pixel effects of a light at its current speed."""
+        speed = self.pixel_speeds[node_address]
+        return {
+            name: effect.with_speed(speed)
+            for name, effect in self._pixel_effects[node_address].items()
+        }
+
+    @callback
+    def set_pixel_speed(self, node_address: int, speed: int) -> None:
+        """Set the speed of the pixel effects in cm/s."""
+        self.pixel_speeds[node_address] = speed
         self.async_update_listeners()
 
     async def async_send(
@@ -154,6 +185,9 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
         """Close the Bluetooth connection."""
         for task in self._verify_tasks.values():
             task.cancel()
+        await self._async_close_client()
+
+    async def _async_close_client(self) -> None:
         client, self._client = self._client, None
         if client:
             try:
@@ -163,6 +197,7 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
 
     async def _async_update_data(self) -> dict[int, LightState]:
         await self._async_connect()
+        has_answer = False
         for node_address in self._node_names:
             try:
                 is_answered = await self._async_request_report(node_address)
@@ -171,9 +206,20 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
                         node_address, [encode_battery_request()]
                     )
             except (BleakError, TimeoutError) as err:
+                await self._async_close_client()
                 raise UpdateFailed(f"Bluetooth connection lost: {err}") from err
+            has_answer |= is_answered
             self._count_unanswered_poll(node_address, is_answered)
+        await self._async_check_silence(has_answer)
         return self.data
+
+    async def _async_check_silence(self, has_answer: bool) -> None:
+        """Drop a connection that is open but no longer delivers any answers."""
+        self._silent_polls = 0 if has_answer else self._silent_polls + 1
+        if self._silent_polls >= SILENT_POLLS_BEFORE_RECONNECT:
+            self._silent_polls = 0
+            await self._async_close_client()
+            raise UpdateFailed("No light answers, connecting again")
 
     def _find_proxies(self) -> list[tuple[str, BLEDevice]]:
         advertisement = b"\x00" + self._network.network_id
@@ -183,6 +229,11 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
                 self.hass, connectable=True
             )
             if info.service_data.get(PROXY_SERVICE) == advertisement
+            # Lights can alternate between advertising the network and their identity.
+            or (
+                info.address in self._known_proxies
+                and PROXY_SERVICE in info.service_data
+            )
         ]
         proxies.sort(key=lambda info: info.rssi, reverse=True)
         return [(info.address, info.device) for info in proxies]
@@ -203,8 +254,10 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
                     await self._async_open_proxy(device)
                 except (BleakError, TimeoutError) as err:
                     errors.append(f"{address}: {err}")
-                    await self.async_disconnect()
+                    await self._async_close_client()
                 else:
+                    self._known_proxies.add(address)
+                    self._lost_at = None
                     _LOGGER.info("Connected to the mesh through %s", address)
                     return
             raise UpdateFailed("; ".join(errors))
@@ -236,9 +289,28 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
 
     @callback
     def _handle_disconnect(self, client: BleakClientWithServiceCache) -> None:
-        if client is self._client:
-            self._client = None
-            self.async_update_listeners()
+        if client is not self._client:
+            return
+        self._client = None
+        self._lost_at = self.hass.loop.time()
+        _LOGGER.warning("Bluetooth connection to the lights lost, reconnecting")
+        if self._reconnect_task is None or self._reconnect_task.done():
+            self._reconnect_task = self.hass.async_create_background_task(
+                self._async_reconnect(), f"{DOMAIN} reconnect"
+            )
+
+    async def _async_reconnect(self) -> None:
+        for delay in RECONNECT_DELAYS:
+            await asyncio.sleep(delay)
+            try:
+                await self._async_connect()
+            except UpdateFailed as err:
+                _LOGGER.debug("Reconnecting failed: %s", err)
+            else:
+                _LOGGER.warning("Bluetooth connection to the lights restored")
+                await self.async_refresh()
+                return
+        self.async_update_listeners()
 
     @callback
     def _handle_notification(self, _characteristic: object, data: bytearray) -> None:
@@ -261,7 +333,7 @@ class SidusMeshHub(DataUpdateCoordinator[dict[int, LightState]]):
         state = decode_report(
             message.payload,
             self.data[message.source],
-            self.pixel_effects[message.source],
+            self._pixel_effects[message.source],
         )
         if state is None:
             return

@@ -29,12 +29,14 @@ from .const import (
     CONF_NODE_ADDRESS,
     CONF_PIXEL_EFFECTS,
     CONF_SOURCE_ADDRESS,
+    CONF_SPEED,
     DEFAULT_SOURCE_ADDRESS,
     DOMAIN,
 )
 from .hub import MAX_SEQUENCE, SidusMeshHub
 from .mesh import MeshNetwork
 from .pixel import (
+    MAX_SPEED,
     PIXEL_EFFECT_TYPES,
     PIXEL_EFFECTS,
     PixelEffect,
@@ -76,6 +78,8 @@ def _check_pixel_effect(config: ConfigType) -> ConfigType:
         raise vol.Invalid(f"{config[CONF_TYPE]} needs {effect_type.color_count} colors")
     if CONF_BACKGROUND in config and not effect_type.has_background:
         raise vol.Invalid(f"{config[CONF_TYPE]} has no background")
+    if CONF_SPEED in config and effect_type.speed_bit is None:
+        raise vol.Invalid(f"{config[CONF_TYPE]} has no adjustable speed")
     if config[CONF_NAME] in BUILT_IN_EFFECTS:
         raise vol.Invalid(f"{config[CONF_NAME]} is the name of a built-in effect")
     return config
@@ -84,7 +88,10 @@ def _check_pixel_effect(config: ConfigType) -> ConfigType:
 def _create_pixel_effects(light: ConfigType) -> dict[str, PixelEffect]:
     return PIXEL_EFFECTS | {
         effect[CONF_NAME]: create_pixel_effect(
-            effect[CONF_TYPE], effect[CONF_COLORS], effect.get(CONF_BACKGROUND)
+            effect[CONF_TYPE],
+            effect[CONF_COLORS],
+            effect.get(CONF_BACKGROUND),
+            effect.get(CONF_SPEED),
         )
         for effect in light[CONF_PIXEL_EFFECTS]
     }
@@ -105,6 +112,9 @@ PIXEL_EFFECT_SCHEMA = vol.All(
         vol.Required(CONF_TYPE): vol.In(PIXEL_EFFECT_TYPES),
         vol.Required(CONF_COLORS): [HUE_SATURATION],
         vol.Optional(CONF_BACKGROUND): HUE_SATURATION,
+        vol.Optional(CONF_SPEED): vol.All(
+            vol.Coerce(int), vol.Range(min=1, max=MAX_SPEED)
+        ),
     },
     _check_pixel_effect,
 )

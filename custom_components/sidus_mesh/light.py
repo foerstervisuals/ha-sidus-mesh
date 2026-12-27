@@ -88,7 +88,7 @@ class SidusLight(CoordinatorEntity[SidusMeshHub], LightEntity):
 
     @property
     def _pixel_effects(self) -> dict[str, PixelEffect]:
-        return self.coordinator.pixel_effects[self._node_address]
+        return self.coordinator.get_pixel_effects(self._node_address)
 
     @property
     def _max_intensity(self) -> int:
@@ -97,7 +97,7 @@ class SidusLight(CoordinatorEntity[SidusMeshHub], LightEntity):
     @property
     def available(self) -> bool:
         """Return whether commands can reach the mesh."""
-        return self.coordinator.is_connected
+        return self.coordinator.is_available
 
     @property
     def is_on(self) -> bool | None:
